@@ -903,9 +903,11 @@ export class GameSim {
           explodeRadius:
             def.special === 'napalm'
               ? 88 + this.perkLevel('pyromaniac') * 18
-              : def.special === 'emp_orb'
-                ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.4)
-                : undefined,
+              : def.special === 'seeker'
+                ? 52
+                : def.special === 'emp_orb'
+                  ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.4)
+                  : undefined,
           leaveHazard:
             def.special === 'acid_puddle'
               ? 'acid'
@@ -917,6 +919,9 @@ export class GameSim {
           empPulse: def.special === 'emp_orb',
           isStormOrb: def.special === 'storm_orb',
           stormZapTimer: def.special === 'storm_orb' ? 0.14 : undefined,
+          isShrink: def.special === 'shrink',
+          homing: def.special === 'seeker',
+          splitGen: def.special === 'splitter' ? 0 : undefined,
         });
       }
     }
@@ -956,13 +961,24 @@ export class GameSim {
     });
     this.emit({ type: 'beam', x1: mx, y1: my, x2: ex, y2: ey, color, width: 8 });
 
-    // Hit all enemies along the line (snapshot so kills/splits never invalidate index)
-    for (const e of [...this.enemies]) {
+    // Track C: Snowballing piercing pool (Crimsonland Gauss style) — sort nearest to farthest;
+    // every kill feeds +25% of base damage into the remaining beam pool (capped at 2.4x).
+    const hitList = [...this.enemies]
+      .filter((e) => {
+        if (e.hp <= 0) return false;
+        const d2 = pointToSegDistSq(e.x, e.y, mx, my, ex, ey);
+        const hitR = e.radius + 14;
+        return d2 <= hitR * hitR;
+      })
+      .sort((a, b) => distSq(mx, my, a.x, a.y) - distSq(mx, my, b.x, b.y));
+
+    let poolDamage = damage;
+    const capDamage = damage * 2.4;
+    for (const e of hitList) {
       if (e.hp <= 0) continue;
-      const d2 = pointToSegDistSq(e.x, e.y, mx, my, ex, ey);
-      const hitR = e.radius + 14;
-      if (d2 <= hitR * hitR) {
-        this.damageEnemy(e, damage, 'laser', Math.cos(angle) * knockback, Math.sin(angle) * knockback);
+      this.damageEnemy(e, poolDamage, 'laser', Math.cos(angle) * knockback, Math.sin(angle) * knockback);
+      if (e.hp <= 0) {
+        poolDamage = Math.min(capDamage, poolDamage + damage * 0.25);
       }
     }
   }
@@ -1567,6 +1583,32 @@ export class GameSim {
         }
       }
 
+      // Seeker Swarm micro-rockets smoothly home toward nearest living enemy
+      if (pr.homing && pr.owner === 'player' && this.enemies.length > 0) {
+        let bestE: EnemyState | null = null;
+        let bestD2 = 460 * 460;
+        for (const e of this.enemies) {
+          if (e.hp <= 0) continue;
+          const d2 = distSq(pr.x, pr.y, e.x, e.y);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestE = e;
+          }
+        }
+        if (bestE) {
+          const spd = Math.hypot(pr.vx, pr.vy) || 420;
+          const curA = Math.atan2(pr.vy, pr.vx);
+          const wantA = Math.atan2(bestE.y - pr.y, bestE.x - pr.x);
+          let diff = wantA - curA;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const turn = clamp(diff, -5.8 * dt, 5.8 * dt);
+          const nextA = curA + turn;
+          pr.vx = Math.cos(nextA) * spd;
+          pr.vy = Math.sin(nextA) * spd;
+        }
+      }
+
       pr.life -= dt;
       pr.x += pr.vx * dt * moveScale;
       pr.y += pr.vy * dt * moveScale;
@@ -1659,6 +1701,45 @@ export class GameSim {
             (pr.vx / len) * pr.knockback,
             (pr.vy / len) * pr.knockback
           );
+
+          // Shrinkifier 5K: visually & physically shrinks non-boss enemies; tiny foes pop!
+          if (pr.isShrink && e.hp > 0 && !e.tags.includes('boss')) {
+            e.scale = Math.max(0.32, e.scale * 0.74);
+            e.radius = Math.max(5, Math.round(ENEMY_DEFS[e.type].radius * e.scale));
+            if (e.scale < 0.45) {
+              this.emit({ type: 'shrink_pop', x: e.x, y: e.y });
+              this.killEnemy(e, 'timeslow');
+            }
+          }
+
+          // Splitter Gun: splits into two angled daughter bolts (up to generation 2)
+          if (pr.splitGen !== undefined && pr.splitGen < 2) {
+            const baseA = Math.atan2(pr.vy, pr.vx);
+            const spd = Math.hypot(pr.vx, pr.vy) || 640;
+            for (const sgn of [-1, 1] as const) {
+              const na = baseA + sgn * 0.49; // ±28°
+              this.spawnProjectile({
+                owner: 'player',
+                weaponId: pr.weaponId,
+                damageType: pr.damageType,
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(na) * spd,
+                vy: Math.sin(na) * spd,
+                radius: Math.max(3, pr.radius * 0.85),
+                damage: pr.damage * 0.72,
+                life: 0.65,
+                maxLife: 0.65,
+                pierce: 0,
+                bounces: pr.bounces,
+                knockback: pr.knockback * 0.7,
+                hitIds: [e.id],
+                color: '#f9a8d4',
+                size: Math.max(3, pr.size * 0.82),
+                splitGen: pr.splitGen + 1,
+              });
+            }
+          }
 
           if (pr.leaveHazard === 'acid') {
             this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.4), 'player');

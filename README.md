@@ -26,7 +26,7 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 - **8 Damage Types & 4 Elemental Synergies**:
   - `Bullet`, `Fire`, `Laser`, `Acid`, `EMP`, `Time-Slow`, `Poison`, `Lightning`
   - Combos: **Fire + Poison** (*Toxic Blast*), **Acid + Lightning** (*Electrolysis*), **EMP + Laser** (*Shatter Beam*), **Time-Slow + Bullet** (*Execution*)
-- **14 Unlockable & Droppable Weapons**: Carry up to 3 weapons, swap on the fly, drop weapons onto the arena (`G` / `Q` / `B`), or weaponize drops as elemental grenades with the **Volatile Toss** perk.
+- **17 Unlockable & Droppable Weapons**: Carry up to 3 weapons, swap on the fly, drop weapons onto the arena (`G` / `Q` / `B`), or weaponize drops as elemental grenades with the **Volatile Toss** perk. Includes *Shrinkifier 5K*, *Splitter Gun*, *Seeker Swarm*, and snowballing *Helios Rail*.
 - **24 Perks**: Crimsonland-style level-up perk cards shaping your build (e.g., *Pyromaniac*, *Toxic Avenger*, *High Voltage*, *Chrono Mastery*, *Hot Swap*, *Shepherd*, *Volatile Toss*, *Ion Nova*).
 - **Robotron & Llamatron Chaos**: Rescue waving humans and cyber-llamas for escalating combo multipliers before Brains mutate them into Progs!
 - **10 Handcrafted Levels + Endless Overdrive**: Easy onboarding in Level 1 (*Boot Sector*) scaling up to the **Overseer Mk.I** mid-boss (Level 5) and **OMEGA-TRON** final boss (Level 10).

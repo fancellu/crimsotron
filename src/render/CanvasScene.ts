@@ -291,6 +291,20 @@ export class CanvasScene {
           });
           break;
         }
+        case 'shrink_pop': {
+          this.spawnBurst(ev.x, ev.y, 12, '#c084fc', 135, 0.36, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 14,
+            vy: -42,
+            text: 'SHRUNK!',
+            color: '#d8b4fe',
+            life: 0.85,
+            maxLife: 0.85,
+            scale: 1.0,
+          });
+          break;
+        }
         case 'pickup': {
           this.texts.push({
             x: ev.x,
@@ -847,6 +861,15 @@ export class CanvasScene {
 
       if (pr.empPulse || pr.isStormOrb || pr.explodeRadius) {
         addLight(pr.x, pr.y, 95, pr.color, 0.72);
+      }
+      if (pr.homing) {
+        const ang = Math.atan2(pr.vy, pr.vx);
+        eCtx.strokeStyle = '#ff6a1a';
+        eCtx.lineWidth = 2;
+        eCtx.beginPath();
+        eCtx.moveTo(px - Math.cos(ang) * 9, py - Math.sin(ang) * 9);
+        eCtx.lineTo(px, py);
+        eCtx.stroke();
       }
     }
 

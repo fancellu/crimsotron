@@ -9,7 +9,10 @@ export type WeaponSpecial =
   | 'chrono_bubble'
   | 'rail_beam'
   | 'napalm'
-  | 'storm_orb';
+  | 'storm_orb'
+  | 'shrink'
+  | 'splitter'
+  | 'seeker';
 
 export interface WeaponDef {
   id: WeaponId;
@@ -389,6 +392,81 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     description: 'Ball lightning zapping nearby foes & ending in EMP nova.',
     dropWeight: 7,
     botScore: 98,
+  },
+  shrinkifier: {
+    id: 'shrinkifier',
+    name: 'Shrinkifier 5K',
+    shortName: 'SHRINK',
+    damageType: 'timeslow',
+    tier: 4,
+    unlockLevel: 4,
+    fireRate: 3.8,
+    damage: 24,
+    clipSize: 18,
+    reloadTime: 1.15,
+    spread: 0.04,
+    projectileSpeed: 760,
+    projectileLife: 0.95,
+    pellets: 1,
+    pierce: 0,
+    knockback: 35,
+    recoil: 1.4,
+    size: 5.5,
+    color: '#c084fc',
+    special: 'shrink',
+    description: 'Shrinks enemies on hit; tiny foes pop cleanly!',
+    dropWeight: 9,
+    botScore: 80,
+  },
+  splitter_gun: {
+    id: 'splitter_gun',
+    name: 'Splitter Gun',
+    shortName: 'SPLIT',
+    damageType: 'laser',
+    tier: 4,
+    unlockLevel: 5,
+    fireRate: 2.9,
+    damage: 38,
+    clipSize: 14,
+    reloadTime: 1.2,
+    spread: 0.06,
+    projectileSpeed: 640,
+    projectileLife: 1.0,
+    pellets: 1,
+    pierce: 0,
+    knockback: 70,
+    recoil: 2.2,
+    size: 5.5,
+    color: '#f472b6',
+    special: 'splitter',
+    description: 'Shots split into two angled daughter bolts on impact.',
+    dropWeight: 9,
+    botScore: 88,
+  },
+  seeker_swarm: {
+    id: 'seeker_swarm',
+    name: 'Seeker Swarm',
+    shortName: 'SEEKER',
+    damageType: 'fire',
+    tier: 5,
+    unlockLevel: 6,
+    fireRate: 1.85,
+    damage: 34,
+    clipSize: 12,
+    reloadTime: 1.35,
+    spread: 0.36,
+    projectileSpeed: 420,
+    projectileLife: 2.0,
+    pellets: 3,
+    pierce: 0,
+    knockback: 110,
+    recoil: 2.8,
+    size: 5,
+    color: '#ff9f1c',
+    special: 'seeker',
+    description: 'Fires 3 homing micro-rockets that curve into targets.',
+    dropWeight: 8,
+    botScore: 94,
   },
 };
 

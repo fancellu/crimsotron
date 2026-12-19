@@ -319,4 +319,57 @@ describe('GameSim core mechanics', () => {
     sim.collectPowerup('nuke', sim.player.x, sim.player.y);
     expect(nukeTarget.hp).toBeLessThan(preNukeHp);
   });
+
+  it('Track C: Shrinkifier shrinks & pops, Splitter splits (bounded gen 2), Seeker homes, Rail snowballs', () => {
+    const sim = new GameSim({ seed: 501 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    // 1. Shrinkifier 5K shrinks a Hulk until it pops
+    const hulk = sim.spawnEnemy('hulk', 'any', sim.player.x + 120, sim.player.y);
+    hulk.hp = 5000;
+    hulk.maxHp = 5000;
+    sim.player.slots[0] = sim.makeWeaponSlot('shrinkifier');
+    sim.player.activeSlot = 0;
+    const origScale = hulk.scale;
+    for (let i = 0; i < 40; i++) {
+      if (!sim.enemies.includes(hulk)) break;
+      sim.step(FIXED_DT, { ...emptyInput(), fire: true, aimWorldX: hulk.x, aimWorldY: hulk.y });
+    }
+    expect(!sim.enemies.includes(hulk) || hulk.scale < origScale).toBe(true);
+
+    // 2. Splitter Gun spawns 2 daughter projectiles on hit
+    sim.phase = 'playing';
+    sim.player.pendingPerks = 0;
+    sim.enemies = [];
+    sim.projectiles = [];
+    sim.player.spreadBloom = 0;
+    sim.player.slots[0] = sim.makeWeaponSlot('splitter_gun');
+    sim.player.activeSlot = 0;
+    const spTarget = sim.spawnEnemy('hulk', 'any', sim.player.x + 80, sim.player.y);
+    spTarget.hp = 500;
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true, aimWorldX: spTarget.x, aimWorldY: spTarget.y });
+    for (let i = 0; i < 20; i++) sim.step(FIXED_DT, emptyInput());
+    expect(sim.projectiles.some((pr) => (pr.splitGen ?? 0) === 1)).toBe(true);
+
+    // 3. Seeker Swarm launches 3 homing rockets
+    sim.projectiles = [];
+    sim.player.slots[0] = sim.makeWeaponSlot('seeker_swarm');
+    sim.player.activeSlot = 0;
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true, aimWorldX: spTarget.x, aimWorldY: spTarget.y });
+    expect(sim.projectiles.filter((pr) => pr.homing).length).toBe(3);
+
+    // 4. Helios Rail snowballs damage across lined-up enemies
+    sim.enemies = [];
+    sim.projectiles = [];
+    sim.player.slots[0] = sim.makeWeaponSlot('helios_rail');
+    sim.player.activeSlot = 0;
+    const g1 = sim.spawnEnemy('grunt', 'any', sim.player.x + 90, sim.player.y);
+    g1.hp = 10;
+    const h2 = sim.spawnEnemy('hulk', 'any', sim.player.x + 190, sim.player.y);
+    h2.hp = 500;
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true, aimWorldX: h2.x, aimWorldY: h2.y });
+    expect(g1.hp).toBeLessThanOrEqual(0);
+    expect(h2.hp).toBeLessThan(500);
+  });
 });

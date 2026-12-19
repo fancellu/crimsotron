@@ -56,7 +56,10 @@ export type WeaponId =
   | 'vulcan_minigun'
   | 'helios_rail'
   | 'napalm_launcher'
-  | 'stormcaster';
+  | 'stormcaster'
+  | 'shrinkifier'
+  | 'splitter_gun'
+  | 'seeker_swarm';
 
 export type PowerupId =
   | 'medkit'
@@ -269,6 +272,9 @@ export interface ProjectileState {
   stormZapTimer?: number;
   isCrit?: boolean;
   enemySource?: EnemyId;
+  splitGen?: number;
+  homing?: boolean;
+  isShrink?: boolean;
 }
 
 export interface HazardZone {
@@ -414,6 +420,7 @@ export type SimEvent =
   | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
   | { type: 'shatter'; x: number; y: number }
   | { type: 'energizer_eat'; x: number; y: number; points: number }
+  | { type: 'shrink_pop'; x: number; y: number }
   | { type: 'combo'; x: number; y: number; synergy: SynergyId; label: string; color: string }
   | { type: 'shockwave'; x: number; y: number; maxRadius: number; strength: number; color: string; emp?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; damageType: DamageType }
