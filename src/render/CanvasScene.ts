@@ -1009,7 +1009,31 @@ export class CanvasScene {
       const py = this.toScreenY(pry);
       const rad = Math.max(2, Math.round(pr.size * scale * 0.95));
 
-      if (pr.damageType === 'laser' && pr.owner === 'player') {
+      if (pr.isCruiseMissile) {
+        const ang = Math.atan2(pr.vy, pr.vx);
+        const pulse = Math.floor(sim.time * 16) % 2 === 0 ? '#ffffff' : '#ffe875';
+        const r = rad + 1.5;
+        sCtx.fillStyle = '#ff2a6d';
+        sCtx.beginPath();
+        sCtx.moveTo(px + Math.cos(ang) * r * 1.4, py + Math.sin(ang) * r * 1.4);
+        sCtx.lineTo(px + Math.cos(ang + Math.PI * 0.5) * r * 0.85, py + Math.sin(ang + Math.PI * 0.5) * r * 0.85);
+        sCtx.lineTo(px - Math.cos(ang) * r * 1.2, py - Math.sin(ang) * r * 1.2);
+        sCtx.lineTo(px + Math.cos(ang - Math.PI * 0.5) * r * 0.85, py + Math.sin(ang - Math.PI * 0.5) * r * 0.85);
+        sCtx.closePath();
+        sCtx.fill();
+        sCtx.fillStyle = pulse;
+        sCtx.fillRect(px - 1, py - 1, 2, 2);
+        eCtx.strokeStyle = '#ff2a6d';
+        eCtx.lineWidth = 2.2;
+        eCtx.beginPath();
+        eCtx.moveTo(px - Math.cos(ang) * 11, py - Math.sin(ang) * 11);
+        eCtx.lineTo(px, py);
+        eCtx.stroke();
+        eCtx.fillStyle = pulse;
+        eCtx.beginPath();
+        eCtx.arc(px, py, rad, 0, Math.PI * 2);
+        eCtx.fill();
+      } else if (pr.damageType === 'laser' && pr.owner === 'player') {
         const ang = Math.atan2(pr.vy, pr.vx);
         const tx = px - Math.cos(ang) * 10;
         const ty = py - Math.sin(ang) * 10;

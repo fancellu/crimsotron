@@ -414,6 +414,88 @@ export class PixelSprites {
           { p: '#6b21a8', P: '#c084fc', y: '#facc15', e: '#ff4d6d' }
         ),
       ],
+      spheroid: [
+        buildSprite(
+          [
+            '...rrrr...',
+            '.rryyyyrr.',
+            'ryr.rr.ryr',
+            'ryrrwwrryr',
+            'ryrrwwrryr',
+            'ryr.rr.ryr',
+            '.rryyyyrr.',
+            '...rrrr...',
+          ],
+          { r: '#ff2a6d', y: '#ffe875', w: '#ffffff' }
+        ),
+        buildSprite(
+          [
+            '..yyyyyy..',
+            '.yr.rr.ry.',
+            'yr.rrrr.ry',
+            'yrrywwyrry',
+            'yrrywwyrry',
+            'yr.rrrr.ry',
+            '.yr.rr.ry.',
+            '..yyyyyy..',
+          ],
+          { r: '#ff2a6d', y: '#ffe875', w: '#22f3ff' }
+        ),
+      ],
+      quark: [
+        buildSprite(
+          [
+            'cc..cc..cc',
+            '.cpppppcc.',
+            '.pccccccp.',
+            'cpccwwccpc',
+            'cpccwwccpc',
+            '.pccccccp.',
+            '.ccpppppc.',
+            'cc..cc..cc',
+          ],
+          { c: '#22f3ff', p: '#c084fc', w: '#ffffff' }
+        ),
+        buildSprite(
+          [
+            'pp..cc..pp',
+            '.cpccccpc.',
+            'ccppppppcc',
+            '.pccyyccp.',
+            '.pccyyccp.',
+            'ccppppppcc',
+            '.cpccccpc.',
+            'pp..cc..pp',
+          ],
+          { c: '#22f3ff', p: '#c084fc', y: '#ffe875' }
+        ),
+      ],
+      tank: [
+        buildSprite(
+          [
+            '.ddd..ddd.',
+            'dOOddddOOd',
+            'dOOOOOOOOd',
+            'dOyyyyyyOd',
+            'dOOooooOOd',
+            'dOO.oo.OOd',
+            '.ddd..ddd.',
+          ],
+          { d: '#475569', O: '#fb923c', o: '#c2410c', y: '#ffe875' }
+        ),
+        buildSprite(
+          [
+            'ddd....ddd',
+            'dOOddddOOd',
+            'dOOOOOOOOd',
+            'dOywwwwyOd',
+            'dOOooooOOd',
+            'dOO.oo.OOd',
+            'ddd....ddd',
+          ],
+          { d: '#64748b', O: '#fb923c', o: '#9a3412', y: '#ffe875', w: '#ffffff' }
+        ),
+      ],
       boss_overseer: [
         buildSprite(
           scalePixelArt(

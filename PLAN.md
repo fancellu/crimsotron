@@ -282,3 +282,21 @@ Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
   - [x] Non-blocking Crimsonland-style banked perks (`pendingPerks` stack up; top-right `"YOU HAVE A PERK · [TAB]"` / `[SELECT]` badge opens the perk modal on demand, `ESC`/`B` defers without losing or rerolling choices).
   - [x] Steeper earned XP curve (`220 + 140 * L^1.65`), tightened perk stacks & values (incl. `Sharpshooter` -5% RoF trade-off), and tightened weapon drop economy.
   - [x] **30-Quest Quest Mode** (3 tiers × 10 quests: *Outpost Breach*, *Neon Front*, *Omega Protocol*) with `localStorage` `ProgressionStore` unlocking all 14 non-starter weapons and 16 non-starter perks across Quests, Survival, and Campaign (+ Sandbox Unlock toggle and `-1s` unspent-perk / `-0.5s` rescue time bonuses).
+
+---
+
+## 11. Robotron & Llamatron DNA Tracks (Step-by-Step)
+
+Rebalancing the **Robotron: 2084 × Llamatron: 2112 × Crimsonland** triad so all three classics shine equally:
+
+- [x] **Track G — Robotron Enemy & Pressure Pack**:
+  - **Spheroid** factory enemy (perimeter orbit, spawns up to 3 Enforcers).
+  - **Quark** foundry enemy (perimeter orbit, spawns up to 2 Tanks).
+  - **Tank** heavy unit firing diagonal wall-bouncing shells (`bounces: 2`).
+  - **Enforcer** wall-bouncing spark shots (`bounces: 1`).
+  - **Brain Cruise Missiles**: shootable slow homing zigzag missiles (`+50` score on shoot-down).
+  - **Accelerating Grunt March** + **Grunt Electrode Trampling** (neutralizes mines cleanly).
+  - **Classic Robotron Rescue Ladder** (`1000 → 2000 → 3000 → 4000 → 5000` per consecutive rescue).
+- [ ] **Track H — Llamatron Beasties & Power-Ups Pack**: Sheep/Goat/Camel Beasties + Zombeasts + Herd Waves, Love Potion (Heart) rescue magnet, Buddy Droid companion (power-up + perk), Three-Way temporary weapon overlay, and Floyd Prism rainbow score jackpot.
+- [ ] **Track I — Llamatron Surreal Enemies Pack**: Spike Hedgehog (8-spike death burst), Mandelbrot ("M-Set" shriek + counter-fire on hit), 16-Ton Weight (telegraphed sky-drop hazard), and Baiter (anti-stall pursuer).
+- [ ] **Track J — Llamatron Personality & Psychedelic Juice**: Playable Cyber-Llama toggle (`Soldier` / `Cyber-Llama`), psychedelic chroma-cycling border strobes, synthesized animal/shriek/thud SFX, and cheeky floating callouts (`BAA!`, `GROOVY!`, `FLOYD!`).

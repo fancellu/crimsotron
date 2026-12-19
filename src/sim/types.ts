@@ -39,6 +39,9 @@ export type EnemyId =
   | 'splitter'
   | 'stalker'
   | 'nest'
+  | 'spheroid'
+  | 'quark'
+  | 'tank'
   | 'boss_overseer'
   | 'boss_omegatron';
 
@@ -375,6 +378,7 @@ export interface ProjectileState {
   ionBlastRadius?: number;
   isBlade?: boolean;
   isPlasmaCannon?: boolean;
+  isCruiseMissile?: boolean;
   dead: boolean;
 }
 

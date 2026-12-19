@@ -1718,6 +1718,7 @@ export class GameSim {
       pr.ionBlastRadius = spec.ionBlastRadius;
       pr.isBlade = spec.isBlade;
       pr.isPlasmaCannon = spec.isPlasmaCannon;
+      pr.isCruiseMissile = spec.isCruiseMissile;
       pr.dead = false;
     } else {
       const hitIdsCopy: number[] = [];
@@ -1758,6 +1759,7 @@ export class GameSim {
         ionBlastRadius: spec.ionBlastRadius,
         isBlade: spec.isBlade,
         isPlasmaCannon: spec.isPlasmaCannon,
+        isCruiseMissile: spec.isCruiseMissile,
         dead: false,
       };
     }
@@ -1844,19 +1846,25 @@ export class GameSim {
           enemyType = r < 0.4 ? 'grunt' : r < 0.65 ? 'swarmer' : r < 0.8 ? 'hulk' : r < 0.92 ? 'spitter' : 'brain';
         } else {
           enemyType =
-            r < 0.25
+            r < 0.22
               ? 'grunt'
-              : r < 0.45
+              : r < 0.38
                 ? 'swarmer'
-                : r < 0.6
+                : r < 0.51
                   ? 'hulk'
-                  : r < 0.73
+                  : r < 0.62
                     ? 'enforcer'
-                    : r < 0.85
+                    : r < 0.73
                       ? 'stalker'
-                      : r < 0.94
+                      : r < 0.82
                         ? 'splitter'
-                        : 'brain';
+                        : r < 0.88
+                          ? 'spheroid'
+                          : r < 0.94
+                            ? 'tank'
+                            : r < 0.97 && pLvl >= 8
+                              ? 'quark'
+                              : 'brain';
         }
         const spawned = this.spawnEnemy(enemyType, 'any');
         spawned.speed = ENEMY_DEFS[enemyType].speed * (0.85 + Math.min(0.45, this.time * 0.0025));
@@ -2042,9 +2050,9 @@ export class GameSim {
       age: 0,
       animPhase: this.rng.range(0, Math.PI * 2),
       hitFlash: 0,
-      fireTimer: this.rng.range(1.1, 2.2),
-      specialTimer: type === 'nest' ? 4.2 : 3.2,
-      bossPhase: 1,
+      fireTimer: type === 'brain' ? 2.0 : this.rng.range(1.1, 2.2),
+      specialTimer: type === 'nest' ? 4.2 : type === 'spheroid' || type === 'quark' ? 2.4 : 3.2,
+      bossPhase: type === 'spheroid' || type === 'quark' ? 0 : 1,
       telegraphTimer: 0,
       telegraphAngle: 0,
       dashVx: 0,
@@ -2322,13 +2330,13 @@ export class GameSim {
       s.x = clamp(s.x + s.vx * dt, 50, WORLD_W - 50);
       s.y = clamp(s.y + s.vy * dt, 50, WORLD_H - 50);
 
-      // Player rescue!
+      // Player rescue! (Classic Robotron ladder: 1000 -> 2000 -> 3000 -> 4000 -> 5000)
       const rescueR = p.radius + s.radius + 8;
       if (distSq(p.x, p.y, s.x, s.y) <= rescueR * rescueR) {
         p.rescueCount++;
         p.rescueCombo = Math.min(6, p.rescueCombo + 1);
         p.rescueComboTimer = 6.5;
-        const points = (s.kind === 'llama' ? 200 : 125) * Math.pow(2, Math.min(p.rescueCombo - 1, 4));
+        const points = Math.min(5, p.rescueCombo) * 1000 + (s.kind === 'llama' ? 250 : 0);
         p.score += points;
         this.telemetry.rescues++;
         this.grantXp(s.kind === 'llama' ? 40 : 28);
@@ -2409,6 +2417,20 @@ export class GameSim {
             break;
           }
         }
+      }
+
+      // Brain Cruise Missiles zigzag gently toward player
+      if (pr.owner === 'enemy' && pr.isCruiseMissile) {
+        const spd = Math.hypot(pr.vx, pr.vy) || 175;
+        const curA = Math.atan2(pr.vy, pr.vx);
+        const wantA = Math.atan2(p.y - pr.y, p.x - pr.x);
+        let diff = wantA - curA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turn = clamp(diff, -2.6 * dt, 2.6 * dt) + Math.sin(this.time * 14 + pr.id) * 1.4 * dt;
+        const nextA = curA + turn;
+        pr.vx = Math.cos(nextA) * spd;
+        pr.vy = Math.sin(nextA) * spd;
       }
 
       // Seeker Swarm micro-rockets smoothly home toward nearest living enemy
@@ -2506,6 +2528,27 @@ export class GameSim {
         }
         continue;
       }
+
+      // Player projectiles can shoot down Brain Cruise Missiles for +50 score
+      let shotMissile = false;
+      for (let m = 0; m < count; m++) {
+        const cm = this.projectiles[m]!;
+        if (cm.dead || cm.owner !== 'enemy' || !cm.isCruiseMissile) continue;
+        const hitR = pr.radius + cm.radius + 6;
+        if (distSq(pr.x, pr.y, cm.x, cm.y) <= hitR * hitR) {
+          cm.dead = true;
+          p.score += 50;
+          this.spawnShockwave(cm.x, cm.y, 26, 0.015, '#ff2a6d', false);
+          if (pr.pierce > 0) {
+            pr.pierce--;
+          } else {
+            pr.dead = true;
+            shotMissile = true;
+            break;
+          }
+        }
+      }
+      if (shotMissile) continue;
 
       // Player projectile hits enemies (spatial grid query: O(local cell density) instead of O(P*E))
       const candidates = this.queryEnemiesInCircle(pr.x, pr.y, pr.radius + 48, this.projQueryScratch);
@@ -3191,6 +3234,17 @@ export class GameSim {
           const dy = e.y - o.y;
           const d2 = dx * dx + dy * dy;
           if (d2 > 0.01 && d2 < minD * minD) {
+            // Classic Robotron: marching Grunts trample & neutralize Electrodes!
+            if (e.type === 'grunt' && o.type === 'electrode' && o.hp > 0) {
+              o.hp = 0;
+              const oIdx = this.enemies.indexOf(o);
+              if (oIdx >= 0) {
+                this.enemies.splice(oIdx, 1);
+                if (oIdx < i) i--;
+              }
+              this.spawnShockwave(o.x, o.y, 28, 0.016, '#ffde59', false);
+              continue;
+            }
             const d = Math.sqrt(d2);
             const push = (minD - d) * 0.35;
             const nx = dx / d;
@@ -3285,6 +3339,33 @@ export class GameSim {
           e.vy += (-ny * e.speed * 0.45 - e.vy) * Math.min(1, dt * 5);
           break;
         }
+        // Periodically fire shootable zigzag Cruise Missiles
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = 3.6;
+          const aim = Math.atan2(dy, dx);
+          this.spawnProjectile({
+            owner: 'enemy',
+            enemySource: 'brain',
+            damageType: 'laser',
+            x: e.x + Math.cos(aim) * (e.radius + 6),
+            y: e.y + Math.sin(aim) * (e.radius + 6),
+            vx: Math.cos(aim) * 175,
+            vy: Math.sin(aim) * 175,
+            radius: 6,
+            damage: 14,
+            life: 3.8,
+            maxLife: 3.8,
+            pierce: 0,
+            bounces: 0,
+            knockback: 0,
+            hitIds: [],
+            color: '#ff2a6d',
+            size: 6,
+            homing: true,
+            isCruiseMissile: true,
+          });
+        }
         // Seek nearest free survivor to pick up and mutate into a Prog!
         let targetSurvivor: SurvivorState | null = null;
         let bestS = Infinity;
@@ -3317,6 +3398,76 @@ export class GameSim {
         } else {
           e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 5);
           e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 5);
+        }
+        break;
+      }
+      case 'spheroid':
+      case 'quark': {
+        // Perimeter mothership orbit around arena center, manufacturing Enforcers / Tanks
+        const cx = e.x - WORLD_W * 0.5;
+        const cy = e.y - WORLD_H * 0.5;
+        const cd = Math.hypot(cx, cy) || 1;
+        const rnx = cx / cd;
+        const rny = cy / cd;
+        const wantR = e.type === 'spheroid' ? 370 : 340;
+        const radialPush = cd < wantR - 35 ? 1 : cd > wantR + 35 ? -1 : 0;
+        const tx = -rny * 0.9 + rnx * radialPush * 0.55 - nx * 0.25;
+        const ty = rnx * 0.9 + rny * radialPush * 0.55 - ny * 0.25;
+        const td = Math.hypot(tx, ty) || 1;
+        e.vx += ((tx / td) * e.speed - e.vx) * Math.min(1, dt * 4);
+        e.vy += ((ty / td) * e.speed - e.vy) * Math.min(1, dt * 4);
+
+        const maxSpawns = e.type === 'spheroid' ? 3 : 2;
+        e.specialTimer -= dt;
+        if (e.specialTimer <= 0 && e.bossPhase < maxSpawns && this.enemies.length < MAX_ENEMIES - 4) {
+          e.specialTimer = e.type === 'spheroid' ? 4.6 : 5.4;
+          e.bossPhase++;
+          const childType: EnemyId = e.type === 'spheroid' ? 'enforcer' : 'tank';
+          this.spawnEnemy(childType, 'any', e.x + this.rng.range(-18, 18), e.y + this.rng.range(-18, 18));
+          this.spawnShockwave(e.x, e.y, e.type === 'spheroid' ? 48 : 54, 0.02, e.type === 'spheroid' ? '#ff2a6d' : '#22f3ff', false);
+        }
+        break;
+      }
+      case 'tank': {
+        const desiredDist = 200;
+        let tvx = 0;
+        let tvy = 0;
+        if (dist > desiredDist + 40) {
+          tvx = nx * e.speed;
+          tvy = ny * e.speed;
+        } else if (dist < desiredDist - 40) {
+          tvx = -nx * e.speed * 0.75;
+          tvy = -ny * e.speed * 0.75;
+        } else {
+          tvx = -ny * e.speed * 0.85;
+          tvy = nx * e.speed * 0.85;
+        }
+        e.vx += (tvx - e.vx) * Math.min(1, dt * 5);
+        e.vy += (tvy - e.vy) * Math.min(1, dt * 5);
+
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = 2.1;
+          const aim = Math.atan2(dy, dx) + this.rng.range(-0.12, 0.12);
+          this.spawnProjectile({
+            owner: 'enemy',
+            enemySource: 'tank',
+            damageType: 'fire',
+            x: e.x + Math.cos(aim) * (e.radius + 6),
+            y: e.y + Math.sin(aim) * (e.radius + 6),
+            vx: Math.cos(aim) * 300,
+            vy: Math.sin(aim) * 300,
+            radius: 5.5,
+            damage: 14,
+            life: 3.4,
+            maxLife: 3.4,
+            pierce: 0,
+            bounces: 2,
+            knockback: 0,
+            hitIds: [],
+            color: '#fb923c',
+            size: 5.5,
+          });
         }
         break;
       }
@@ -3355,10 +3506,10 @@ export class GameSim {
               vy: Math.sin(aim + spread) * (e.type === 'enforcer' ? 245 : 195),
               radius: 5.5,
               damage: e.type === 'enforcer' ? 11 : 9,
-              life: 3.4,
-              maxLife: 3.4,
+              life: e.type === 'enforcer' ? 2.6 : 2.2,
+              maxLife: e.type === 'enforcer' ? 2.6 : 2.2,
               pierce: 0,
-              bounces: 0,
+              bounces: e.type === 'enforcer' ? 1 : 0,
               knockback: 0,
               hitIds: [],
               color: e.type === 'enforcer' ? '#38bdf8' : '#a3e635',
@@ -3466,8 +3617,9 @@ export class GameSim {
         const fdx = targetX - e.x;
         const fdy = targetY - e.y;
         const fd = Math.hypot(fdx, fdy) || 1;
-        e.vx += ((fdx / fd) * e.speed - e.vx) * Math.min(1, dt * 6);
-        e.vy += ((fdy / fd) * e.speed - e.vy) * Math.min(1, dt * 6);
+        const marchBoost = e.type === 'grunt' ? 1 + Math.min(0.45, this.levelTime * 0.012) : 1;
+        e.vx += ((fdx / fd) * e.speed * marchBoost - e.vx) * Math.min(1, dt * 6);
+        e.vy += ((fdy / fd) * e.speed * marchBoost - e.vy) * Math.min(1, dt * 6);
         break;
       }
     }

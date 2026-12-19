@@ -1235,4 +1235,134 @@ describe('GameSim core mechanics', () => {
     expect(pgSlot.clip).toBe(pgSlot.maxClip);
     expect(pgSim.projectiles.length).toBe(0);
   });
+
+  it('Track G: Spheroid/Quark factories, bouncing Tank/Enforcer shots, Brain Cruise Missiles, Grunt march/trampling, and Robotron rescue ladder', () => {
+    // 1. Spheroid spawns up to 3 Enforcers; Quark spawns up to 2 Tanks
+    const facSim = new GameSim({ seed: 3001 });
+    facSim.enemies = [];
+    facSim.spawns = [];
+    facSim.survivors = [];
+    const sph = facSim.spawnEnemy('spheroid', 'any', 200, 200);
+    sph.specialTimer = 0.01;
+    const qrk = facSim.spawnEnemy('quark', 'any', 1080, 640);
+    qrk.specialTimer = 0.01;
+    for (let i = 0; i < 60 * 16; i++) {
+      facSim.step(FIXED_DT, emptyInput());
+    }
+    expect(facSim.enemies.filter((e) => e.type === 'enforcer').length).toBe(3);
+    expect(facSim.enemies.filter((e) => e.type === 'tank').length).toBe(2);
+
+    // 2. Tank fires wall-bouncing shells (bounces: 2) & Enforcer fires wall-bouncing sparks (bounces: 1)
+    const bounceSim = new GameSim({ seed: 3002 });
+    bounceSim.enemies = [];
+    bounceSim.spawns = [];
+    bounceSim.projectiles = [];
+    const tank = bounceSim.spawnEnemy('tank', 'any', 400, 400);
+    tank.fireTimer = 0.01;
+    const enf = bounceSim.spawnEnemy('enforcer', 'any', 800, 400);
+    enf.fireTimer = 0.01;
+    bounceSim.step(FIXED_DT, emptyInput());
+    const tankShot = bounceSim.projectiles.find((pr) => pr.enemySource === 'tank');
+    const enfShot = bounceSim.projectiles.find((pr) => pr.enemySource === 'enforcer');
+    expect(tankShot?.bounces).toBe(2);
+    expect(enfShot?.bounces).toBe(1);
+
+    // 3. Brain launches zigzagging Cruise Missile that player bullets can shoot down for +50 score
+    const cmSim = new GameSim({ seed: 3003 });
+    cmSim.enemies = [];
+    cmSim.spawns = [];
+    cmSim.survivors = [];
+    cmSim.projectiles = [];
+    const br = cmSim.spawnEnemy('brain', 'any', 640, 200);
+    br.fireTimer = 0.01;
+    cmSim.step(FIXED_DT, emptyInput());
+    const cm = cmSim.projectiles.find((pr) => pr.isCruiseMissile);
+    expect(cm).toBeDefined();
+    const scoreBefore = cmSim.player.score;
+    cmSim.projectiles.push({
+      id: 9999,
+      owner: 'player',
+      weaponId: 'pulse_pistol',
+      damageType: 'bullet',
+      x: cm!.x,
+      y: cm!.y,
+      prevX: cm!.x,
+      prevY: cm!.y,
+      vx: 0,
+      vy: 0,
+      radius: 8,
+      damage: 25,
+      life: 1,
+      maxLife: 1,
+      pierce: 0,
+      bounces: 0,
+      knockback: 0,
+      hitIds: [],
+      color: '#ffe875',
+      size: 4,
+      dead: false,
+    });
+    cmSim.step(FIXED_DT, emptyInput());
+    expect(cmSim.projectiles.some((pr) => pr.isCruiseMissile)).toBe(false);
+    expect(cmSim.player.score).toBe(scoreBefore + 50);
+
+    // 4. Accelerating Grunt march & Electrode trampling (neutralizes mine cleanly)
+    const earlySim = new GameSim({ seed: 3004 });
+    const lateSim = new GameSim({ seed: 3004 });
+    earlySim.enemies = [];
+    lateSim.enemies = [];
+    earlySim.spawns = [];
+    lateSim.spawns = [];
+    earlySim.survivors = [];
+    lateSim.survivors = [];
+    earlySim.levelTime = 0;
+    lateSim.levelTime = 35;
+    const gEarly = earlySim.spawnEnemy('grunt', 'any', 300, 420);
+    const gLate = lateSim.spawnEnemy('grunt', 'any', 300, 420);
+    for (let i = 0; i < 20; i++) {
+      earlySim.step(FIXED_DT, emptyInput());
+      lateSim.step(FIXED_DT, emptyInput());
+    }
+    expect(Math.hypot(gLate.vx, gLate.vy)).toBeGreaterThan(Math.hypot(gEarly.vx, gEarly.vy) * 1.25);
+
+    const trSim = new GameSim({ seed: 3005 });
+    trSim.enemies = [];
+    trSim.spawns = [];
+    trSim.survivors = [];
+    trSim.spawnEnemy('grunt', 'any', 300, 420);
+    trSim.spawnEnemy('electrode', 'any', 305, 420);
+    trSim.step(FIXED_DT, emptyInput());
+    expect(trSim.enemies.some((e) => e.type === 'electrode')).toBe(false);
+    expect(trSim.player.hp).toBe(trSim.player.maxHp);
+
+    // 5. Classic Robotron rescue ladder: 1000 -> 2000 -> 3000 -> 4000 -> 5000
+    const resSim = new GameSim({ seed: 3006 });
+    resSim.enemies = [];
+    resSim.spawns = [];
+    resSim.survivors = [];
+    resSim.spawnEnemy('hulk', 'any', 80, 80); // keep wave active while testing rescues
+    const expectedPts = [1000, 2000, 3000, 4000, 5000];
+    let total = 0;
+    for (let i = 0; i < expectedPts.length; i++) {
+      resSim.survivors.push({
+        id: 5000 + i,
+        kind: 'human',
+        x: resSim.player.x,
+        y: resSim.player.y,
+        prevX: resSim.player.x,
+        prevY: resSim.player.y,
+        vx: 0,
+        vy: 0,
+        radius: 11,
+        animPhase: 0,
+        panicTimer: 0,
+        capturedByEnemyId: null,
+        captureTimer: 0,
+        freeGraceTimer: 0,
+      });
+      resSim.step(FIXED_DT, emptyInput());
+      total += expectedPts[i]!;
+      expect(resSim.player.score).toBe(total);
+    }
+  });
 });

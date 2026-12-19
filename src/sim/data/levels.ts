@@ -134,7 +134,8 @@ export const LEVELS: readonly LevelDef[] = [
     llamas: 2,
     starterWeaponDrop: 'helios_rail',
     groups: [
-      { enemy: 'enforcer', count: 6, delay: 0.5, interval: 1.2, edge: 'sides' },
+      { enemy: 'enforcer', count: 4, delay: 0.5, interval: 1.2, edge: 'sides' },
+      { enemy: 'spheroid', count: 2, delay: 1.0, interval: 4.5, edge: 'corners' },
       { enemy: 'splitter', count: 8, delay: 1.5, interval: 0.9, edge: 'any' },
       { enemy: 'spitter', count: 7, delay: 4.5, interval: 1.0, edge: 'top' },
       { enemy: 'electrode', count: 5, delay: 0.2, interval: 0.2, edge: 'any' },
@@ -155,6 +156,8 @@ export const LEVELS: readonly LevelDef[] = [
     groups: [
       { enemy: 'nest', count: 3, delay: 0.5, interval: 1.2, edge: 'corners' },
       { enemy: 'stalker', count: 7, delay: 1.2, interval: 1.1, edge: 'sides' },
+      { enemy: 'quark', count: 1, delay: 2.5, interval: 5.0, edge: 'corners' },
+      { enemy: 'tank', count: 2, delay: 4.0, interval: 2.4, edge: 'sides' },
       { enemy: 'hulk', count: 4, delay: 3.8, interval: 2.0, edge: 'any' },
       { enemy: 'brain', count: 3, delay: 6.5, interval: 3.2, edge: 'top' },
     ],
@@ -172,7 +175,9 @@ export const LEVELS: readonly LevelDef[] = [
     llamas: 2,
     groups: [
       { enemy: 'enforcer', count: 7, delay: 0.4, interval: 1.0, edge: 'any' },
+      { enemy: 'spheroid', count: 2, delay: 1.5, interval: 4.5, edge: 'corners' },
       { enemy: 'stalker', count: 8, delay: 1.6, interval: 0.9, edge: 'sides' },
+      { enemy: 'tank', count: 3, delay: 3.0, interval: 2.2, edge: 'sides' },
       { enemy: 'splitter', count: 9, delay: 3.5, interval: 0.8, edge: 'any' },
       { enemy: 'spitter', count: 8, delay: 5.5, interval: 0.9, edge: 'top' },
       { enemy: 'hulk', count: 5, delay: 7.5, interval: 1.8, edge: 'corners' },
@@ -193,6 +198,7 @@ export const LEVELS: readonly LevelDef[] = [
     groups: [
       { enemy: 'nest', count: 3, delay: 0.5, interval: 1.6, edge: 'corners' },
       { enemy: 'enforcer', count: 8, delay: 0.8, interval: 1.0, edge: 'sides' },
+      { enemy: 'quark', count: 2, delay: 2.0, interval: 5.0, edge: 'corners' },
       { enemy: 'brain', count: 4, delay: 2.0, interval: 2.8, edge: 'top' },
       { enemy: 'stalker', count: 9, delay: 3.2, interval: 0.85, edge: 'any' },
       { enemy: 'hulk', count: 6, delay: 5.5, interval: 1.7, edge: 'sides' },
