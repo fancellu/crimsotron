@@ -238,6 +238,12 @@ export class InputManager {
     } else if (code === 'Digit4' || code === 'Numpad4') {
       this.pendingPerkChoice = 3;
       this.pendingMenuDigit = 3;
+    } else if (code === 'Digit5' || code === 'Numpad5') {
+      this.pendingPerkChoice = 4;
+      this.pendingMenuDigit = 4;
+    } else if (code === 'Digit6' || code === 'Numpad6') {
+      this.pendingPerkChoice = 5;
+      this.pendingMenuDigit = 5;
     } else if (code === 'KeyG' || code === 'KeyQ') {
       this.pendingDrop = true;
     } else if (code === 'KeyR') {

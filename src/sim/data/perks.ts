@@ -1,5 +1,5 @@
 import type { Rng } from '../rng';
-import type { DamageType, PerkId, PlayerState } from '../types';
+import type { DamageType, GameMode, PerkId, PlayerState } from '../types';
 
 export interface PerkDef {
   id: PerkId;
@@ -11,6 +11,10 @@ export interface PerkDef {
   weight: number;
   botPriority: number;
   synergyType?: DamageType;
+  requires?: PerkId;
+  noQuest?: boolean;
+  blockedByDeathClock?: boolean;
+  isOneShot?: boolean;
 }
 
 export const PERK_DEFS: Record<PerkId, PerkDef> = {
@@ -114,7 +118,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: 'Dodger',
     tag: 'SURVIVAL',
     color: '#80ed99',
-    description: '+8% move speed and -18% dash cooldown.',
+    description: '+8% speed, -18% dash CD, and 20% melee dodge.',
     maxStacks: 2,
     weight: 10,
     botPriority: 84,
@@ -128,6 +132,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     maxStacks: 1,
     weight: 9,
     botPriority: 86,
+    blockedByDeathClock: true,
   },
   thick_skinned: {
     id: 'thick_skinned',
@@ -138,6 +143,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     maxStacks: 1,
     weight: 9,
     botPriority: 85,
+    blockedByDeathClock: true,
   },
   vampiric: {
     id: 'vampiric',
@@ -154,7 +160,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: 'Bonus Magnet',
     tag: 'UTILITY',
     color: '#c77dff',
-    description: 'Strong pickup pull radius & +30% powerup duration.',
+    description: 'Strong pull radius, +30% buff duration & extra drop rolls.',
     maxStacks: 1,
     weight: 8,
     botPriority: 60,
@@ -333,21 +339,445 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     weight: 7,
     botPriority: 50,
   },
+
+  // --- Crimsonland 57-perk parity additions (37 perks) ---
+  lean_mean_exp: {
+    id: 'lean_mean_exp',
+    name: 'Lean Mean Exp',
+    tag: 'UTILITY',
+    color: '#72efdd',
+    description: 'Generates +10 XP every 0.25s (40 XP/s) continuously.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 74,
+  },
+  instant_winner: {
+    id: 'instant_winner',
+    name: 'Instant Winner',
+    tag: 'UTILITY',
+    color: '#ffe875',
+    description: 'One-shot: immediately grants +1,250 score & +2,500 XP.',
+    maxStacks: 99,
+    weight: 7,
+    botPriority: 68,
+    isOneShot: true,
+  },
+  grim_deal: {
+    id: 'grim_deal',
+    name: 'Grim Deal',
+    tag: 'UTILITY',
+    color: '#ff4d6d',
+    description: 'One-shot: +18% score & XP, then instant death.',
+    maxStacks: 1,
+    weight: 4,
+    botPriority: -100,
+    noQuest: true,
+    blockedByDeathClock: true,
+    isOneShot: true,
+  },
+  fatal_lottery: {
+    id: 'fatal_lottery',
+    name: 'Fatal Lottery',
+    tag: 'UTILITY',
+    color: '#ff006e',
+    description: '50/50 coin flip: +5,000 score & +10k XP, or death.',
+    maxStacks: 99,
+    weight: 4,
+    botPriority: -100,
+    noQuest: true,
+    blockedByDeathClock: true,
+    isOneShot: true,
+  },
+  random_weapon: {
+    id: 'random_weapon',
+    name: 'Random Weapon',
+    tag: 'WEAPON',
+    color: '#ffd166',
+    description: 'One-shot: equips a random unlocked gun (not pistol).',
+    maxStacks: 99,
+    weight: 6,
+    botPriority: 25,
+    isOneShot: true,
+  },
+  anxious_loader: {
+    id: 'anxious_loader',
+    name: 'Anxious Loader',
+    tag: 'WEAPON',
+    color: '#ffbe0b',
+    description: 'Tap fire while reloading to shave 0.06s per press.',
+    maxStacks: 1,
+    weight: 6,
+    botPriority: 50,
+  },
+  final_revenge: {
+    id: 'final_revenge',
+    name: 'Final Revenge',
+    tag: 'ELEMENT',
+    color: '#ff6a1a',
+    description: 'On melee death, detonate a massive 512px blast.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 55,
+    noQuest: true,
+  },
+  telekinetic: {
+    id: 'telekinetic',
+    name: 'Telekinetic',
+    tag: 'UTILITY',
+    color: '#22f3ff',
+    description: 'Hold aim on XP/powerups for 0.55s to snatch from afar.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 60,
+  },
+  perk_expert: {
+    id: 'perk_expert',
+    name: 'Perk Expert',
+    tag: 'UTILITY',
+    color: '#c084fc',
+    description: 'Perk selection shows 5 choices instead of 4.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 72,
+  },
+  unstoppable: {
+    id: 'unstoppable',
+    name: 'Unstoppable',
+    tag: 'SURVIVAL',
+    color: '#90e0ef',
+    description: 'Taking damage no longer widens weapon spread bloom.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 64,
+  },
+  regression_bullets: {
+    id: 'regression_bullets',
+    name: 'Regression Bullets',
+    tag: 'WEAPON',
+    color: '#b46cff',
+    description: 'Keep firing while reloading by spending XP.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 65,
+  },
+  infernal_contract: {
+    id: 'infernal_contract',
+    name: 'Infernal Contract',
+    tag: 'UTILITY',
+    color: '#ff2a6d',
+    description: '+3 levels & +3 banked perks, drops HP to 1 & shield to 0.',
+    maxStacks: 1,
+    weight: 4,
+    botPriority: -100,
+    blockedByDeathClock: true,
+    isOneShot: true,
+  },
+  poison_bullets: {
+    id: 'poison_bullets',
+    name: 'Poison Bullets',
+    tag: 'ELEMENT',
+    color: '#42e66a',
+    description: '1-in-6 chance on hit to inflict stacking venom DoT.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 76,
+    synergyType: 'poison',
+  },
+  uranium_bullets: {
+    id: 'uranium_bullets',
+    name: 'Uranium Bullets',
+    tag: 'WEAPON',
+    color: '#7dff3b',
+    description: '+45% direct weapon damage across all guns.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 88,
+  },
+  doctor: {
+    id: 'doctor',
+    name: 'Doctor',
+    tag: 'UTILITY',
+    color: '#52b788',
+    description: '+20% weapon damage & HP bar below aimed enemy.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 78,
+  },
+  monster_vision: {
+    id: 'monster_vision',
+    name: 'Monster Vision',
+    tag: 'UTILITY',
+    color: '#ffe875',
+    description: 'Highlights every enemy with a bright yellow halo.',
+    maxStacks: 1,
+    weight: 6,
+    botPriority: 58,
+  },
+  hot_tempered: {
+    id: 'hot_tempered',
+    name: 'Hot Tempered',
+    tag: 'ELEMENT',
+    color: '#ff6a1a',
+    description: 'Every 3–7.5s fires an 8-bolt radial energy ring.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 73,
+    synergyType: 'fire',
+  },
+  bonus_economist: {
+    id: 'bonus_economist',
+    name: 'Bonus Economist',
+    tag: 'UTILITY',
+    color: '#c77dff',
+    description: 'All timed powerup buffs last +50% longer.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 70,
+  },
+  barrel_greaser: {
+    id: 'barrel_greaser',
+    name: 'Barrel Greaser',
+    tag: 'WEAPON',
+    color: '#fca311',
+    description: '+30% weapon damage and +55% projectile speed.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 86,
+  },
+  ammunition_within: {
+    id: 'ammunition_within',
+    name: 'Ammunition Within',
+    tag: 'WEAPON',
+    color: '#ff4d6d',
+    description: 'Keep firing while reloading by spending HP.',
+    maxStacks: 1,
+    weight: 6,
+    botPriority: 45,
+    blockedByDeathClock: true,
+  },
+  veins_of_poison: {
+    id: 'veins_of_poison',
+    name: 'Veins of Poison',
+    tag: 'ELEMENT',
+    color: '#42e66a',
+    description: 'Unshielded melee attackers are poisoned (strong w/ Toxic Av.).',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 66,
+    synergyType: 'poison',
+  },
+  ninja: {
+    id: 'ninja',
+    name: 'Ninja',
+    tag: 'SURVIVAL',
+    color: '#80ed99',
+    description: '33% melee dodge chance (replaces Dodger odds).',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 85,
+    requires: 'dodger',
+  },
+  highlander: {
+    id: 'highlander',
+    name: 'Highlander',
+    tag: 'SURVIVAL',
+    color: '#e63946',
+    description: 'Melee hits deal 0 dmg, but 10% chance of instant death.',
+    maxStacks: 1,
+    weight: 4,
+    botPriority: -100,
+    noQuest: true,
+    blockedByDeathClock: true,
+  },
+  jinxed: {
+    id: 'jinxed',
+    name: 'Jinxed',
+    tag: 'UTILITY',
+    color: '#c084fc',
+    description: 'Every 2.5–4.5s: 10% lose 5 HP & vaporizes a random foe.',
+    maxStacks: 1,
+    weight: 6,
+    botPriority: 15,
+    blockedByDeathClock: true,
+  },
+  perk_master: {
+    id: 'perk_master',
+    name: 'Perk Master',
+    tag: 'UTILITY',
+    color: '#e0aaff',
+    description: 'Perk selection shows 6 choices instead of 5.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 70,
+    requires: 'perk_expert',
+  },
+  reflex_boosted: {
+    id: 'reflex_boosted',
+    name: 'Reflex Boosted',
+    tag: 'SURVIVAL',
+    color: '#b46cff',
+    description: 'Enemies and enemy shots move 10% slower permanently.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 62,
+  },
+  greater_regeneration: {
+    id: 'greater_regeneration',
+    name: 'Greater Regen',
+    tag: 'SURVIVAL',
+    color: '#52b788',
+    description: 'Doubles Regeneration healing rate (2.4 HP/s).',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 84,
+    requires: 'regeneration',
+    blockedByDeathClock: true,
+  },
+  breathing_room: {
+    id: 'breathing_room',
+    name: 'Breathing Room',
+    tag: 'SURVIVAL',
+    color: '#22f3ff',
+    description: 'One-shot: lose 2/3 HP, vaporize all non-boss enemies.',
+    maxStacks: 1,
+    weight: 4,
+    botPriority: -100,
+    noQuest: true,
+    blockedByDeathClock: true,
+    isOneShot: true,
+  },
+  death_clock: {
+    id: 'death_clock',
+    name: 'Death Clock',
+    tag: 'SURVIVAL',
+    color: '#ff006e',
+    description: 'Immune to hits, but HP drains to 0 in 30s. Blocks 11 perks.',
+    maxStacks: 1,
+    weight: 4,
+    botPriority: -100,
+    noQuest: true,
+  },
+  my_favourite_weapon: {
+    id: 'my_favourite_weapon',
+    name: 'My Fav Weapon',
+    tag: 'WEAPON',
+    color: '#e9c46a',
+    description: '+25% clip size (min +2), refills now. Guns stop dropping.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 32,
+  },
+  bandage: {
+    id: 'bandage',
+    name: 'Bandage',
+    tag: 'SURVIVAL',
+    color: '#4ade80',
+    description: 'One-shot: immediately heals 15–50 HP.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 52,
+    blockedByDeathClock: true,
+    isOneShot: true,
+  },
+  angry_reloader: {
+    id: 'angry_reloader',
+    name: 'Angry Reloader',
+    tag: 'WEAPON',
+    color: '#ff2a6d',
+    description: 'Mid-reload (>0.5s) bursts a radial plasma ring.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 77,
+  },
+  stationary_reloader: {
+    id: 'stationary_reloader',
+    name: 'Stationary Reload',
+    tag: 'WEAPON',
+    color: '#ffd60a',
+    description: 'Reload speed triples (3x) while standing still.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 67,
+  },
+  fire_cough: {
+    id: 'fire_cough',
+    name: 'Fire Cough',
+    tag: 'ELEMENT',
+    color: '#ff7b00',
+    description: 'Every 2.2–4.8s coughs a blazing firebolt toward aim.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 72,
+    synergyType: 'fire',
+  },
+  living_fortress: {
+    id: 'living_fortress',
+    name: 'Living Fortress',
+    tag: 'WEAPON',
+    color: '#ffe875',
+    description: 'Standing still ramps weapon dmg +5%/s (up to 2.5x).',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 56,
+  },
+  tough_reloader: {
+    id: 'tough_reloader',
+    name: 'Tough Reloader',
+    tag: 'SURVIVAL',
+    color: '#90e0ef',
+    description: 'Take half damage (50%) while reloading.',
+    maxStacks: 1,
+    weight: 8,
+    botPriority: 78,
+  },
+  lifeline_50_50: {
+    id: 'lifeline_50_50',
+    name: 'Lifeline 50-50',
+    tag: 'SURVIVAL',
+    color: '#00f5d4',
+    description: 'One-shot: vaporizes every other non-boss (<=500 HP).',
+    maxStacks: 1,
+    weight: 5,
+    botPriority: 20,
+    isOneShot: true,
+  },
 };
 
 export const ALL_PERK_IDS: readonly PerkId[] = Object.keys(PERK_DEFS) as PerkId[];
+
+export function getPerkChoiceCount(player: PlayerState): number {
+  if ((player.perks.perk_master ?? 0) > 0) return 6;
+  if ((player.perks.perk_expert ?? 0) > 0) return 5;
+  return 4;
+}
+
+export interface RollPerkOptions {
+  mode?: GameMode;
+  pistolOnly?: boolean;
+  score?: number;
+}
 
 export function rollPerkChoices(
   player: PlayerState,
   rng: Rng,
   count = 4,
-  allowedPerks?: ReadonlySet<PerkId>
+  allowedPerks?: ReadonlySet<PerkId>,
+  options?: RollPerkOptions
 ): PerkId[] {
+  const hasDeathClock = (player.perks.death_clock ?? 0) > 0 || player.deathClockTimer > 0;
+  const isQuest = options?.mode === 'quest';
+  const curScore = options?.score ?? player.score;
+
   const pool = ALL_PERK_IDS.filter((id) => {
     if (allowedPerks && !allowedPerks.has(id)) return false;
     const def = PERK_DEFS[id];
     const owned = player.perks[id] ?? 0;
     if (owned >= def.maxStacks) return false;
+    if (def.requires && (player.perks[def.requires] ?? 0) <= 0) return false;
+    if (isQuest && def.noQuest) return false;
+    if (hasDeathClock && def.blockedByDeathClock) return false;
+    if (id === 'grim_deal' && curScore < 1000) return false;
+    if (id === 'random_weapon' && options?.pistolOnly) return false;
     if (id === 'glass_cannon' && player.maxHp <= 45) return false;
     return true;
   });

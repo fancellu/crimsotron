@@ -253,6 +253,7 @@ export class HudController {
       { cls: 'buff purple hidden', prefix: 'REFLEX' },
       { cls: 'buff cyan hidden', prefix: 'FREEZE' },
       { cls: 'buff gold hidden', prefix: 'ENERGIZER' },
+      { cls: 'buff fire hidden', prefix: 'DEATH CLOCK' },
     ];
     this.buffsEl.innerHTML = '';
     for (const d of defs) {
@@ -441,6 +442,10 @@ export class HudController {
             ? PERK_DEFS[q.unlockPerk].color
             : '#22f3ff';
         const rewardLabel = q.unlockWeapon ? `★ GUN: ${rewardName}` : `★ PERK: ${rewardName}`;
+        const bonusParts: string[] = [];
+        if (q.unlockBonusWeapon) bonusParts.push(WEAPON_DEFS[q.unlockBonusWeapon].shortName);
+        if (q.unlockBonusPerk) bonusParts.push(PERK_DEFS[q.unlockBonusPerk].name);
+        const bonusLabel = bonusParts.length > 0 ? ` + ${bonusParts.join(' + ')}` : '';
         const statusHtml = best !== null
           ? `<span class="quest-time">✓ ${formatTime(best)}</span>`
           : unlocked
@@ -453,7 +458,7 @@ export class HudController {
               ${statusHtml}
             </div>
             <div class="quest-name">${q.title}</div>
-            <div class="quest-reward">${rewardLabel}</div>
+            <div class="quest-reward">${rewardLabel}${bonusLabel}</div>
           </button>
         `;
       })
@@ -788,6 +793,7 @@ export class HudController {
     this.updateBuffNode(5, p.reflexBoostTimer);
     this.updateBuffNode(6, p.freezeTimer);
     this.updateBuffNode(7, p.energizerTimer);
+    this.updateBuffNode(8, p.deathClockTimer);
 
     // Owned perks chips (on HUD + inside Pause menu)
     this.renderOwnedPerks(sim);
@@ -867,10 +873,21 @@ export class HudController {
         let unlockMsg = '';
         if (isQuest && screen === 'victory' && sim.questDef) {
           const res = this.lastQuestResult;
+          const parts: string[] = [];
           if (res?.newlyUnlockedWeapon) {
-            unlockMsg = `UNLOCKED WEAPON: ${WEAPON_DEFS[res.newlyUnlockedWeapon].name.toUpperCase()}!`;
-          } else if (res?.newlyUnlockedPerk) {
-            unlockMsg = `UNLOCKED PERK: ${PERK_DEFS[res.newlyUnlockedPerk].name.toUpperCase()}!`;
+            parts.push(`WEAPON: ${WEAPON_DEFS[res.newlyUnlockedWeapon].name.toUpperCase()}`);
+          }
+          if (res?.newlyUnlockedBonusWeapon) {
+            parts.push(`WEAPON: ${WEAPON_DEFS[res.newlyUnlockedBonusWeapon].name.toUpperCase()}`);
+          }
+          if (res?.newlyUnlockedPerk) {
+            parts.push(`PERK: ${PERK_DEFS[res.newlyUnlockedPerk].name.toUpperCase()}`);
+          }
+          if (res?.newlyUnlockedBonusPerk) {
+            parts.push(`PERK: ${PERK_DEFS[res.newlyUnlockedBonusPerk].name.toUpperCase()}`);
+          }
+          if (parts.length > 0) {
+            unlockMsg = `UNLOCKED ${parts.join(' + ')}!`;
           } else if (sim.questDef.unlockWeapon) {
             unlockMsg = `REWARD OWNED: ${WEAPON_DEFS[sim.questDef.unlockWeapon].name.toUpperCase()}`;
           } else if (sim.questDef.unlockPerk) {
@@ -958,7 +975,9 @@ export class HudController {
     let keyCount = 0;
     let total = 0;
     for (const k in perks) {
-      const c = perks[k as PerkId] ?? 0;
+      const id = k as PerkId;
+      if (PERK_DEFS[id].isOneShot) continue;
+      const c = perks[id] ?? 0;
       if (c > 0) {
         keyCount++;
         total += c;
@@ -985,9 +1004,10 @@ export class HudController {
     const pills: string[] = [];
     for (const k in perks) {
       const id = k as PerkId;
+      const def = PERK_DEFS[id];
+      if (def.isOneShot) continue;
       const count = perks[id] ?? 0;
       if (count <= 0) continue;
-      const def = PERK_DEFS[id];
       const stack = count > 1 ? ` ×${count}` : '';
       pills.push(`<span class="perk-pill" style="--pcol:${def.color}" title="${def.description}">${def.name}${stack}</span>`);
     }

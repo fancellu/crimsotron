@@ -10,14 +10,15 @@ export const QUEST_TIER_NAMES: Record<1 | 2 | 3, string> = {
   3: 'OMEGA PROTOCOL',
 };
 
-/** 3 kinetic starter weapons; the remaining 14 unlock by clearing Quests. */
+/** 4 kinetic starter weapons; the remaining 32 unlock by clearing Quests. */
 export const STARTER_WEAPONS: readonly WeaponId[] = [
   'pulse_pistol',
+  'assault_rifle',
   'scattergun',
   'rapid_smg',
 ];
 
-/** 15 core foundational perks; the remaining 16 unlock by clearing Quests. */
+/** 32 core starter perks (15 originals + 17 always-available Crimsonland perks). */
 export const STARTER_PERKS: readonly PerkId[] = [
   'fast_loader',
   'sharpshooter',
@@ -34,6 +35,24 @@ export const STARTER_PERKS: readonly PerkId[] = [
   'hot_swap',
   'shepherd',
   'ricochet',
+  // Crimsonland always-available additions
+  'lean_mean_exp',
+  'instant_winner',
+  'grim_deal',
+  'fatal_lottery',
+  'random_weapon',
+  'anxious_loader',
+  'final_revenge',
+  'telekinetic',
+  'perk_expert',
+  'unstoppable',
+  'regression_bullets',
+  'infernal_contract',
+  'poison_bullets',
+  'fire_cough',
+  'living_fortress',
+  'tough_reloader',
+  'lifeline_50_50',
 ];
 
 export interface QuestDef {
@@ -50,7 +69,9 @@ export interface QuestDef {
   survivors: number;
   llamas: number;
   unlockWeapon?: WeaponId;
+  unlockBonusWeapon?: WeaponId;
   unlockPerk?: PerkId;
+  unlockBonusPerk?: PerkId;
   suppressPowerups?: readonly PowerupId[];
   groups: readonly LevelWaveGroup[];
 }
@@ -70,6 +91,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 0,
     llamas: 1,
     unlockWeapon: 'prism_laser',
+    unlockBonusWeapon: 'sawed_off',
     groups: [
       { enemy: 'grunt', count: 7, delay: 0.3, interval: 0.65, edge: 'sides' },
       { enemy: 'grunt', count: 8, delay: 5.5, interval: 0.55, edge: 'any' },
@@ -86,6 +108,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'dragonbreath',
+    unlockBonusPerk: 'bandage',
     groups: [
       { enemy: 'grunt', count: 10, delay: 0.3, interval: 0.52, edge: 'sides' },
       { enemy: 'swarmer', count: 10, delay: 3.2, interval: 0.38, edge: 'top' },
@@ -103,6 +126,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 0,
     llamas: 1,
     unlockPerk: 'piercing_core',
+    unlockBonusPerk: 'uranium_bullets',
     groups: [
       { enemy: 'electrode', count: 4, delay: 0.1, interval: 0.2, edge: 'any' },
       { enemy: 'swarmer', count: 14, delay: 0.5, interval: 0.34, edge: 'sides' },
@@ -120,6 +144,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 0,
     unlockWeapon: 'venom_needler',
+    unlockBonusWeapon: 'ion_rifle',
     groups: [
       { enemy: 'swarmer', count: 12, delay: 0.4, interval: 0.35, edge: 'sides' },
       { enemy: 'spitter', count: 4, delay: 1.5, interval: 1.5, edge: 'top' },
@@ -137,6 +162,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockPerk: 'pyromaniac',
+    unlockBonusPerk: 'doctor',
     groups: [
       { enemy: 'grunt', count: 12, delay: 0.3, interval: 0.46, edge: 'any' },
       { enemy: 'brain', count: 2, delay: 2.2, interval: 4.0, edge: 'corners' },
@@ -154,6 +180,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'acid_sprayer',
+    unlockBonusWeapon: 'blow_torch',
     groups: [
       { enemy: 'hulk', count: 3, delay: 0.8, interval: 2.4, edge: 'sides' },
       { enemy: 'spitter', count: 5, delay: 1.2, interval: 1.4, edge: 'top' },
@@ -171,6 +198,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'toxic_avenger',
+    unlockBonusPerk: 'monster_vision',
     groups: [
       { enemy: 'nest', count: 2, delay: 0.4, interval: 1.2, edge: 'corners' },
       { enemy: 'swarmer', count: 16, delay: 1.0, interval: 0.35, edge: 'sides' },
@@ -188,6 +216,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'arc_tesla',
+    unlockBonusPerk: 'bonus_economist',
     groups: [
       { enemy: 'electrode', count: 6, delay: 0.1, interval: 0.18, edge: 'any' },
       { enemy: 'grunt', count: 14, delay: 0.5, interval: 0.44, edge: 'sides' },
@@ -205,6 +234,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 1,
     unlockPerk: 'high_voltage',
+    unlockBonusPerk: 'hot_tempered',
     groups: [
       { enemy: 'enforcer', count: 4, delay: 0.6, interval: 1.6, edge: 'sides' },
       { enemy: 'brain', count: 2, delay: 2.0, interval: 4.0, edge: 'corners' },
@@ -222,6 +252,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'emp_disruptor',
+    unlockBonusWeapon: 'rocket_launcher',
     suppressPowerups: ['freeze'],
     groups: [
       { enemy: 'boss_overseer', count: 1, delay: 0.5, interval: 1.0, edge: 'top' },
@@ -243,6 +274,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'emp_overcharge',
+    unlockBonusWeapon: 'pulse_gun',
+    unlockBonusPerk: 'barrel_greaser',
     groups: [
       { enemy: 'grunt', count: 16, delay: 0.3, interval: 0.38, edge: 'sides' },
       { enemy: 'enforcer', count: 5, delay: 2.2, interval: 1.4, edge: 'sides' },
@@ -260,6 +293,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'chrono_carbine',
+    unlockBonusWeapon: 'multi_plasma',
     groups: [
       { enemy: 'stalker', count: 5, delay: 0.5, interval: 1.4, edge: 'sides' },
       { enemy: 'swarmer', count: 18, delay: 1.0, interval: 0.32, edge: 'any' },
@@ -277,6 +311,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'chrono_mastery',
+    unlockBonusWeapon: 'jackhammer',
+    unlockBonusPerk: 'veins_of_poison',
     groups: [
       { enemy: 'stalker', count: 5, delay: 0.5, interval: 1.3, edge: 'corners' },
       { enemy: 'spitter', count: 6, delay: 1.2, interval: 1.2, edge: 'top' },
@@ -294,6 +330,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'shrinkifier',
+    unlockBonusWeapon: 'blade_gun',
+    unlockBonusPerk: 'perk_master',
     groups: [
       { enemy: 'hulk', count: 4, delay: 0.6, interval: 2.2, edge: 'sides' },
       { enemy: 'splitter', count: 7, delay: 1.2, interval: 1.0, edge: 'any' },
@@ -311,6 +349,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'radioactive',
+    unlockBonusWeapon: 'ion_minigun',
+    unlockBonusPerk: 'ninja',
     groups: [
       { enemy: 'swarmer', count: 22, delay: 0.3, interval: 0.28, edge: 'any' },
       { enemy: 'prog', count: 6, delay: 2.5, interval: 1.1, edge: 'sides' },
@@ -328,6 +368,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'vulcan_minigun',
+    unlockBonusWeapon: 'mean_minigun',
+    unlockBonusPerk: 'ammunition_within',
     groups: [
       { enemy: 'grunt', count: 20, delay: 0.3, interval: 0.34, edge: 'top' },
       { enemy: 'spitter', count: 7, delay: 2.0, interval: 1.1, edge: 'sides' },
@@ -345,6 +387,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'evil_eyes',
+    unlockBonusWeapon: 'seeker_rockets',
     groups: [
       { enemy: 'stalker', count: 7, delay: 0.4, interval: 1.2, edge: 'sides' },
       { enemy: 'hulk', count: 4, delay: 2.2, interval: 2.0, edge: 'corners' },
@@ -362,6 +405,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'splitter_gun',
+    unlockBonusPerk: 'highlander',
     suppressPowerups: ['freeze'],
     groups: [
       { enemy: 'nest', count: 2, delay: 0.4, interval: 1.5, edge: 'corners' },
@@ -380,6 +424,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockPerk: 'plaguebearer',
+    unlockBonusPerk: 'jinxed',
     groups: [
       { enemy: 'brain', count: 3, delay: 0.6, interval: 2.8, edge: 'corners' },
       { enemy: 'prog', count: 8, delay: 1.4, interval: 0.9, edge: 'sides' },
@@ -397,6 +442,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'elemental_catalyst',
+    unlockBonusWeapon: 'plasma_minigun',
+    unlockBonusPerk: 'greater_regeneration',
     suppressPowerups: ['nuke'],
     groups: [
       { enemy: 'boss_overseer', count: 1, delay: 0.5, interval: 1.0, edge: 'top' },
@@ -419,6 +466,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'helios_rail',
+    unlockBonusWeapon: 'plasma_shotgun',
+    unlockBonusPerk: 'reflex_boosted',
     groups: [
       { enemy: 'grunt', count: 8, delay: 0.3, interval: 0.45, edge: 'any' },
       { enemy: 'hulk', count: 4, delay: 1.2, interval: 2.2, edge: 'sides' },
@@ -437,6 +486,8 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'pyrokinetic',
+    unlockBonusWeapon: 'rocket_minigun',
+    unlockBonusPerk: 'breathing_room',
     groups: [
       { enemy: 'nest', count: 3, delay: 0.4, interval: 1.4, edge: 'corners' },
       { enemy: 'splitter', count: 8, delay: 1.4, interval: 0.9, edge: 'any' },
@@ -454,6 +505,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 2,
     unlockWeapon: 'napalm_launcher',
+    unlockBonusPerk: 'my_favourite_weapon',
     groups: [
       { enemy: 'nest', count: 3, delay: 0.5, interval: 1.5, edge: 'corners' },
       { enemy: 'hulk', count: 5, delay: 1.8, interval: 1.7, edge: 'sides' },
@@ -471,6 +523,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'mr_melee',
+    unlockBonusPerk: 'angry_reloader',
     groups: [
       { enemy: 'electrode', count: 6, delay: 0.1, interval: 0.2, edge: 'any' },
       { enemy: 'stalker', count: 8, delay: 0.6, interval: 1.0, edge: 'sides' },
@@ -488,6 +541,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockWeapon: 'seeker_swarm',
+    unlockBonusPerk: 'stationary_reloader',
     groups: [
       { enemy: 'grunt', count: 6, delay: 0.3, interval: 0.45, edge: 'any' },
       { enemy: 'enforcer', count: 6, delay: 1.4, interval: 1.35, edge: 'sides' },
@@ -506,6 +560,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockPerk: 'volatile_toss',
+    unlockBonusPerk: 'death_clock',
     groups: [
       { enemy: 'electrode', count: 7, delay: 0.1, interval: 0.18, edge: 'any' },
       { enemy: 'hulk', count: 5, delay: 0.8, interval: 1.7, edge: 'sides' },
@@ -523,6 +578,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'stormcaster',
+    unlockBonusWeapon: 'ion_cannon',
     groups: [
       { enemy: 'enforcer', count: 7, delay: 0.4, interval: 1.0, edge: 'sides' },
       { enemy: 'stalker', count: 8, delay: 1.8, interval: 0.95, edge: 'corners' },
@@ -540,6 +596,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockPerk: 'man_bomb',
+    unlockBonusWeapon: 'gauss_shotgun',
     groups: [
       { enemy: 'grunt', count: 16, delay: 0.3, interval: 0.36, edge: 'any' },
       { enemy: 'stalker', count: 7, delay: 1.5, interval: 1.0, edge: 'sides' },
@@ -558,6 +615,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockPerk: 'glass_cannon',
+    unlockBonusWeapon: 'ion_shotgun',
     groups: [
       { enemy: 'nest', count: 3, delay: 0.5, interval: 1.4, edge: 'corners' },
       { enemy: 'brain', count: 3, delay: 1.5, interval: 2.6, edge: 'top' },
@@ -576,6 +634,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 2,
     llamas: 2,
     unlockPerk: 'ion_nova',
+    unlockBonusWeapon: 'plasma_cannon',
     suppressPowerups: ['nuke', 'freeze'],
     groups: [
       { enemy: 'boss_omegatron', count: 1, delay: 0.5, interval: 1.0, edge: 'top' },
@@ -614,9 +673,9 @@ export function getStarterPerksSet(): Set<PerkId> {
 }
 
 export function getUnlockQuestForWeapon(weaponId: WeaponId): QuestDef | undefined {
-  return QUESTS.find((q) => q.unlockWeapon === weaponId);
+  return QUESTS.find((q) => q.unlockWeapon === weaponId || q.unlockBonusWeapon === weaponId);
 }
 
 export function getUnlockQuestForPerk(perkId: PerkId): QuestDef | undefined {
-  return QUESTS.find((q) => q.unlockPerk === perkId);
+  return QUESTS.find((q) => q.unlockPerk === perkId || q.unlockBonusPerk === perkId);
 }

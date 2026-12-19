@@ -39,37 +39,132 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 
 ---
 
-## 3. Arsenal (14 Unlockable, Droppable Weapons)
+## 3. Arsenal (36 Weapons — Full Crimsonland Arsenal Parity)
 
 - [x] **3-Slot Inventory, Dropping & Fallback**: Players carry up to **3 weapon slots** (`1`/`2`/`3`/Numpad/scroll wheel on keyboard; `LB`/`RB`/`D-Pad ◀▶`/`Y` on controller). Active weapons can be **dropped** (`G`/`Q` or Gamepad `B`) with a `0.65s` grace delay so players can leave weapons on the field, swap crates (`E` / Gamepad `X`), or turn dropped guns into elemental grenades with the **Volatile Toss** perk. Dropping the final weapon automatically equips the fallback **Pulse Pistol** so the player can never softlock. Weapon switching also works during the `level_clear` celebration breather.
 
+### Crimsonland 31-Weapon Parity Matrix
+
+Reference: [crimson.banteg.xyz/mechanics/combat/weapons](https://crimson.banteg.xyz/mechanics/combat/weapons/) — all **28 obtainable Crimsonland weapons** mapped (`9` existing matches + `19` new weapons = `28/28`; the 5 unobtainable blank/enemy-only entries `#16 HR Flamer`, `#26 Spider Plasma`, `#27 Evil Scythe`, `#32 Flameburst`, `#33 RayGun` are intentionally excluded), plus **8 Crimsotron elemental/arcade originals** = **36 total weapons** (`4` starters + `32` quest-unlocked).
+
+| # | Crimsonland Weapon | Status | Crimsotron `WeaponId` | Type | Unlock Source | Notes |
+| :-: | :--- | :---: | :--- | :---: | :--- | :--- |
+| 1 | Pistol | [x] | `pulse_pistol` | `bullet` | Starter | Deliberate sidearm / fallback |
+| 2 | Assault Rifle | [x] | `assault_rifle` | `bullet` | Starter | Accurate 25-round rifle |
+| 3 | Shotgun | [x] | `scattergun` | `bullet` | Starter | 6-pellet heavy knockback |
+| 4 | Sawed-off Shotgun | [x] | `sawed_off` | `bullet` | Quest 1.1 (bonus) | Wide 10-pellet crowd sweeper |
+| 5 | Submachine Gun | [x] | `rapid_smg` | `bullet` | Starter | High-rate bullet hose |
+| 6 | Gauss Gun | [x] | `helios_rail` | `laser` | Quest 3.1 | Snowballing piercing rail beam |
+| 7 | Mean Minigun | [x] | `mean_minigun` | `bullet` | Quest 2.6 (bonus) | Heavy rounds, 120-clip, slows move speed |
+| 8 | Flamethrower | [x] | `dragonbreath` | `fire` | Quest 1.2 | Flame stream + burn |
+| 9 | Plasma Rifle | [x] | `prism_laser` | `laser` | Quest 1.1 | Fast piercing energy bolts |
+| 10 | Multi-Plasma | [x] | `multi_plasma` | `laser` | Quest 2.2 (bonus) | 5-bolt fixed fan (3 heavy + 2 fast outer) |
+| 11 | Plasma Minigun | [x] | `plasma_minigun` | `laser` | Quest 2.10 (bonus) | Rapid piercing plasma stream |
+| 12 | Rocket Launcher | [x] | `rocket_launcher` | `fire` | Quest 1.10 (bonus) | Accelerating rockets + 96px blast |
+| 13 | Seeker Rockets | [x] | `seeker_rockets` | `fire` | Quest 2.7 (bonus) | Rapid single homing rockets |
+| 14 | Plasma Shotgun | [x] | `plasma_shotgun` | `laser` | Quest 3.1 (bonus) | 12-pellet plasma burst |
+| 15 | Blow Torch | [x] | `blow_torch` | `fire` | Quest 1.6 (bonus) | Short-range high-RoF torch |
+| 17 | Mini-Rocket Swarmers | [x] | `seeker_swarm` | `fire` | Quest 3.5 | Multi-shot homing micro-rockets |
+| 18 | Rocket Minigun | [x] | `rocket_minigun` | `fire` | Quest 3.2 (bonus) | Rapid accelerating mini-rockets |
+| 19 | Pulse Gun | [x] | `pulse_gun` | `emp` | Quest 2.1 (bonus) | Zero-spread pushback, 0.15s reload |
+| 20 | Jackhammer | [x] | `jackhammer` | `bullet` | Quest 2.3 (bonus) | Automatic 4-pellet shotgun |
+| 21 | Ion Rifle | [x] | `ion_rifle` | `emp` | Quest 1.4 (bonus) | Ion bolt + 78px EMP splash |
+| 22 | Ion Minigun | [x] | `ion_minigun` | `emp` | Quest 2.5 (bonus) | Rapid ion bolts + 52px EMP splash |
+| 23 | Ion Cannon | [x] | `ion_cannon` | `emp` | Quest 3.7 (bonus) | Heavy ion blast + clears enemy shots |
+| 24 | Shrinkifier 5k | [x] | `shrinkifier` | `timeslow` | Quest 2.4 | Shrinks enemies; tiny foes pop |
+| 25 | Blade Gun | [x] | `blade_gun` | `bullet` | Quest 2.4 (bonus) | Piercing blades w/ 3.2× finisher hit |
+| 28 | Plasma Cannon | [x] | `plasma_cannon` | `laser` | Quest 3.10 (bonus) | Huge bolt bursting into 12-bolt ring |
+| 29 | Splitter Gun | [x] | `splitter_gun` | `laser` | Quest 2.8 | Splits into two angled bolts on hit |
+| 30 | Gauss Shotgun | [x] | `gauss_shotgun` | `laser` | Quest 3.8 (bonus) | 5 piercing high-speed slugs |
+| 31 | Ion Shotgun | [x] | `ion_shotgun` | `emp` | Quest 3.9 (bonus) | 8 ion pellets w/ splash each |
+
+### Crimsotron Elemental & Arcade Originals (8 Weapons)
+
 | # | Weapon | Damage Type | Unlock | Signature Role |
 | :- | :--- | :--- | :-: | :--- |
-| 1 | Pulse Pistol | `bullet` | L1 | Reliable starter / fallback sidearm |
-| 2 | Scattergun | `bullet` | L1 | 6-pellet cone with heavy knockback |
-| 3 | Rapid SMG | `bullet` | L1 | High fire rate bullet hose |
-| 4 | Prism Laser | `laser` | L2 | Piercing ruby energy bolts |
-| 5 | Dragonbreath | `fire` | L2 | Close-range flamethrower stream + burn |
-| 6 | Venom Needler | `poison` | L2 | Fast stacking bio-darts |
-| 7 | Acid Sprayer | `acid` | L3 | Corrosive blobs leaving bubbling acid puddles |
-| 8 | Arc Tesla | `lightning` | L3 | Instant chain-lightning up to 4 enemies |
-| 9 | EMP Disruptor | `emp` | L4 | Pulsing orb clearing bullets & stunning bots |
-| 10 | Chrono Carbine | `timeslow` | L4 | Slowing bolts; every 4th shot spawns a time bubble |
-| 11 | Vulcan Minigun | `bullet` | L5 | Massive clip lead storm |
-| 12 | Helios Rail | `laser` | L5 | Full-line piercing rail-laser beam |
-| 13 | Napalm Launcher | `fire` | L6 | Explosive shells carpeting burning floor zones |
-| 14 | Stormcaster | `lightning` | L7 | Drifting ball-lightning zapping foes & bursting EMP nova |
+| 1 | Venom Needler | `poison` | Quest 1.4 | Fast stacking bio-darts |
+| 2 | Acid Sprayer | `acid` | Quest 1.6 | Corrosive blobs leaving bubbling acid puddles |
+| 3 | Arc Tesla | `lightning` | Quest 1.8 | Instant chain-lightning up to 4 enemies |
+| 4 | EMP Disruptor | `emp` | Quest 1.10 | Pulsing orb clearing bullets & stunning bots |
+| 5 | Chrono Carbine | `timeslow` | Quest 2.2 | Slowing bolts; every 4th shot spawns a time bubble |
+| 6 | Vulcan Minigun | `bullet` | Quest 2.6 | Massive 90-round clip lead storm |
+| 7 | Napalm Launcher | `fire` | Quest 3.3 | Explosive shells carpeting burning floor zones |
+| 8 | Stormcaster | `lightning` | Quest 3.7 | Drifting ball-lightning zapping foes & bursting EMP nova |
 
 ---
 
-## 4. Perk System (24 Perks)
+## 4. Perk System (68 Perks — Full Crimsonland 57-Perk Parity)
 
-Leveling up banks a perk pick, pausing cleanly into a 4-card retro picker (`1–4`, arrows/D-Pad + `Enter`/`A`, mouse, or touch), and owned perks display live on the HUD (`#perks-row`) and inside the Pause menu (`#pause-perks`):
+Leveling up banks a perk pick (`pendingPerks` stack up), letting you open the picker on demand (`TAB` / `SELECT` / click badge) and defer with `ESC`/`B` without losing or rerolling choices. Base picker shows 4 cards (5 with **Perk Expert**, 6 with **Perk Master**), navigable by `1–6`, arrows/D-Pad + `Enter`/`A`, mouse, or touch. Owned passive perks display live on the HUD (`#perks-row`) and inside the Pause menu (`#pause-perks`).
 
-- [x] **Weapon / Firepower**: `fast_loader`, `sharpshooter`, `bloody_mess`, `trigger_happy`, `extended_mags`, `ricochet`, `piercing_core`, `hot_swap`, `glass_cannon`
-- [x] **Elemental Mastery**: `pyromaniac`, `toxic_avenger`, `high_voltage`, `emp_overcharge`, `chrono_mastery`, `elemental_catalyst`, `volatile_toss`, `ion_nova`
-- [x] **Survival / Utility**: `swift_learner`, `dodger`, `regeneration`, `thick_skinned`, `vampiric`, `bonus_magnet`, `shepherd`
+- [x] **Weapon / Firepower**: `fast_loader`, `sharpshooter`, `bloody_mess`, `trigger_happy`, `extended_mags`, `ricochet`, `piercing_core`, `hot_swap`, `glass_cannon`, `man_bomb`
+- [x] **Elemental Mastery**: `pyromaniac`, `toxic_avenger`, `high_voltage`, `emp_overcharge`, `chrono_mastery`, `elemental_catalyst`, `volatile_toss`, `ion_nova`, `radioactive`, `plaguebearer`, `evil_eyes`, `pyrokinetic`
+- [x] **Survival / Utility**: `swift_learner`, `dodger`, `regeneration`, `thick_skinned`, `vampiric`, `bonus_magnet`, `shepherd`, `long_distance_runner`, `mr_melee`
 - [x] **On-Screen Owned Perks UI**: Color-coded HUD badge row (`#perks-row`) and Pause menu build summary (`#pause-perks`)
+
+### Crimsonland 57-Perk Parity Matrix
+
+Reference: [crimson.banteg.xyz/mechanics/perks](https://crimson.banteg.xyz/mechanics/perks/) — all 57 classic perks mapped to Crimsotron (`18` existing matches + `37` new perks = `55` direct `PerkId`s + `2` native equivalents = `57/57`; plus `13` Crimsotron elemental/utility originals = **68 total perks**).
+
+| # | Crimsonland Perk | Status | Crimsotron `PerkId` / Equivalent | Unlock Source | Notes |
+| :-: | :--- | :---: | :--- | :--- | :--- |
+| 1 | Bloody Mess / Quick Learner | [x] | `bloody_mess` | Starter | +12% dmg & +20% XP |
+| 2 | Sharpshooter | [x] | `sharpshooter` | Starter | Locks spread + laser sight + 12% crit, -5% RoF |
+| 3 | Fastloader | [x] | `fast_loader` | Starter | -28% reload time |
+| 4 | Lean Mean Exp. Machine | [x] | `lean_mean_exp` | Starter | +10 XP every 0.25s (40 XP/s) |
+| 5 | Long Distance Runner | [x] | `long_distance_runner` | Starter | Sustained running ramps speed +35% |
+| 6 | Pyrokinetic | [x] | `pyrokinetic` | Quest 3.2 | Aimed enemy erupts in flames every 0.65s |
+| 7 | Instant Winner | [x] | `instant_winner` | Starter | Repeatable one-shot: +1,250 score & +2,500 XP |
+| 8 | Grim Deal | [x] | `grim_deal` | Starter | One-shot: +18% score/XP then instant death (`noQuest`, score ≥ 1,000) |
+| 9 | Alternate Weapon | [x] | *(Native: 3-slot arsenal + `hot_swap`)* | Built-in | Covered natively by `1–3`/`LB`/`RB` weapon slots |
+| 10 | Plaguebearer | [x] | `plaguebearer` | Quest 2.9 | Contact contagion spreads & makes foes flee |
+| 11 | Evil Eyes | [x] | `evil_eyes` | Quest 2.7 | Freezes enemy under aim ray |
+| 12 | Ammo Maniac | [x] | `extended_mags` | Starter | +25% clip size (stacks 2×) |
+| 13 | Radioactive | [x] | `radioactive` | Quest 2.5 | Green proximity aura melts nearby enemies |
+| 14 | Fastshot | [x] | `trigger_happy` | Starter | +14% fire rate (stacks 2×) |
+| 15 | Fatal Lottery | [x] | `fatal_lottery` | Starter | Repeatable 50/50: +5,000 score & +10,000 XP or death (`noQuest`) |
+| 16 | Random Weapon | [x] | `random_weapon` | Starter | Repeatable one-shot: random unlocked gun (not pistol/current) |
+| 17 | Mr. Melee | [x] | `mr_melee` | Quest 3.4 | 30-dmg shock counter-blast on melee hit |
+| 18 | Anxious Loader | [x] | `anxious_loader` | Starter | Tap fire while reloading to shave 0.06s per press |
+| 19 | Final Revenge | [x] | `final_revenge` | Starter | On melee death, 512px blast (`noQuest`) |
+| 20 | Telekinetic | [x] | `telekinetic` | Starter | Hold aim on XP/powerup for 0.55s to collect from afar |
+| 21 | Perk Expert | [x] | `perk_expert` | Starter | 5 perk choices instead of 4 (leads to Perk Master) |
+| 22 | Unstoppable | [x] | `unstoppable` | Starter | Taking hits no longer widens spread bloom |
+| 23 | Regression Bullets | [x] | `regression_bullets` | Starter | Keep firing during reload by spending XP |
+| 24 | Infernal Contract | [x] | `infernal_contract` | Starter | +3 levels & +3 banked perks, drops HP to 1 & shield to 0 |
+| 25 | Poison Bullets | [x] | `poison_bullets` | Starter | 1-in-6 chance on hit to poison target |
+| 26 | Dodger | [x] | `dodger` | Starter | +8% speed, -18% dash CD, 20% melee dodge (leads to Ninja) |
+| 27 | Bonus Magnet | [x] | `bonus_magnet` | Starter | Stronger pull radius, +30% buff duration, extra drop roll |
+| 28 | Uranium Filled Bullets | [x] | `uranium_bullets` | Quest 1.3 (bonus) | +45% direct weapon damage |
+| 29 | Doctor | [x] | `doctor` | Quest 1.5 (bonus) | +20% weapon damage & HP bar below aimed enemy |
+| 30 | Monster Vision | [x] | `monster_vision` | Quest 1.7 (bonus) | Yellow tactical highlight behind every enemy |
+| 31 | Hot Tempered | [x] | `hot_tempered` | Quest 1.9 (bonus) | Every 3–7.5s fires 8-bolt radial burst |
+| 32 | Bonus Economist | [x] | `bonus_economist` | Quest 1.8 (bonus) | Timed powerups last +50% longer |
+| 33 | Thick Skinned | [x] | `thick_skinned` | Starter | +20 max HP & -18% damage taken |
+| 34 | Barrel Greaser | [x] | `barrel_greaser` | Quest 2.1 (bonus) | +30% weapon damage & +55% projectile speed |
+| 35 | Ammunition Within | [x] | `ammunition_within` | Quest 2.6 (bonus) | Keep firing during reload by spending HP |
+| 36 | Veins of Poison | [x] | `veins_of_poison` | Quest 2.3 (bonus) | Unshielded melee attackers get poisoned |
+| 37 | Toxic Avenger | [x] | `toxic_avenger` | Quest 1.7 | +25% poison/acid dmg, bigger clouds, boosts Veins of Poison |
+| 38 | Regeneration | [x] | `regeneration` | Starter | Regenerates 1.2 HP/s (leads to Greater Regeneration) |
+| 39 | Pyromaniac | [x] | `pyromaniac` | Quest 1.5 | +25% fire damage, longer burns, bigger napalm |
+| 40 | Ninja | [x] | `ninja` | Quest 2.5 (bonus) | Requires Dodger; 33% melee dodge chance |
+| 41 | Highlander | [x] | `highlander` | Quest 2.8 (bonus) | Melee hits do no dmg, 10% instant death (`noQuest`) |
+| 42 | Jinxed | [x] | `jinxed` | Quest 2.9 (bonus) | Every 2.5–4.5s: 10% lose 5 HP & kills a random enemy |
+| 43 | Perk Master | [x] | `perk_master` | Quest 2.4 (bonus) | Requires Perk Expert; 6 perk choices |
+| 44 | Reflex Boosted | [x] | `reflex_boosted` | Quest 3.1 (bonus) | Enemies & enemy shots move 10% slower |
+| 45 | Greater Regeneration | [x] | `greater_regeneration` | Quest 2.10 (bonus) | Requires Regeneration; doubles HP regen |
+| 46 | Breathing Room | [x] | `breathing_room` | Quest 3.2 (bonus) | One-shot: -⅔ HP, vaporizes all non-bosses (`noQuest`) |
+| 47 | Death Clock | [x] | `death_clock` | Quest 3.6 (bonus) | Immune to hits; HP drains to 0 in 30s (`noQuest`, blocks 11 perks) |
+| 48 | My Favourite Weapon | [x] | `my_favourite_weapon` | Quest 3.3 (bonus) | +25% clip (min +2); weapons stop dropping |
+| 49 | Bandage | [x] | `bandage` | Quest 1.2 (bonus) | One-shot: heal 15–50 HP |
+| 50 | Angry Reloader | [x] | `angry_reloader` | Quest 3.4 (bonus) | Mid-reload ring burst of plasma bolts |
+| 51 | Ion Gun Master | [x] | *(Native: `emp_overcharge` + `high_voltage`)* | Quest 2.1 / 1.9 | Covered by EMP radius/stun & lightning chain scaling |
+| 52 | Stationary Reloader | [x] | `stationary_reloader` | Quest 3.5 (bonus) | 3× reload speed while standing still |
+| 53 | Man Bomb | [x] | `man_bomb` | Quest 3.8 | Stand still 3s to emit 12-bolt nova ring |
+| 54 | Fire Cough | [x] | `fire_cough` | Starter | Every 2.2–4.8s coughs a firebolt toward aim |
+| 55 | Living Fortress | [x] | `living_fortress` | Starter | Standing still builds weapon dmg +5%/s (up to ×2.5) |
+| 56 | Tough Reloader | [x] | `tough_reloader` | Starter | Half damage taken while reloading |
+| 57 | Lifeline 50-50 | [x] | `lifeline_50_50` | Starter | One-shot: vaporizes every other non-boss (≤500 HP, non-nest) |
 
 ---
 

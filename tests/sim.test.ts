@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { GameSim } from '../src/sim/GameSim';
 import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
-import { QUESTS, STARTER_PERKS, STARTER_WEAPONS } from '../src/sim/data/quests';
-import { rollPerkChoices } from '../src/sim/data/perks';
+import { QUESTS, STARTER_PERKS, STARTER_WEAPONS, getUnlockQuestForPerk, getUnlockQuestForWeapon } from '../src/sim/data/quests';
+import { ALL_PERK_IDS, PERK_DEFS, getPerkChoiceCount, rollPerkChoices } from '../src/sim/data/perks';
+import { ALL_WEAPON_IDS } from '../src/sim/data/weapons';
 import { FIXED_DT, emptyInput } from '../src/sim/types';
 import { HighScoreStore, formatTime } from '../src/ui/HighScores';
 import { ProgressionStore } from '../src/ui/ProgressionStore';
@@ -737,5 +738,501 @@ describe('GameSim core mechanics', () => {
     expect(sim.enemies.length).toBe(0);
     expect(sim.projectiles.length).toBe(1);
     expect(sim.projectiles[0]!.id).toBe(2);
+  });
+
+  it('Crimsonland 57-perk parity: 68 perks total, unlocks, prerequisites, choice counts, and exclusions', () => {
+    expect(ALL_PERK_IDS.length).toBe(68);
+    expect(STARTER_PERKS.length).toBe(32);
+
+    // Every non-starter perk is unlockable by a quest
+    const starterSet = new Set(STARTER_PERKS);
+    for (const id of ALL_PERK_IDS) {
+      if (!starterSet.has(id)) {
+        expect(getUnlockQuestForPerk(id), `missing unlock quest for ${id}`).toBeDefined();
+      }
+    }
+
+    // Choice counts: base 4, Perk Expert 5, Perk Master 6
+    const sim = new GameSim({ seed: 1001 });
+    expect(getPerkChoiceCount(sim.player)).toBe(4);
+    sim.player.perks.perk_expert = 1;
+    expect(getPerkChoiceCount(sim.player)).toBe(5);
+    sim.player.perks.perk_master = 1;
+    expect(getPerkChoiceCount(sim.player)).toBe(6);
+
+    // Prerequisites gate ninja, perk_master, and greater_regeneration
+    const fresh = new GameSim({ seed: 1002 });
+    for (let i = 0; i < 40; i++) {
+      const rolled = rollPerkChoices(fresh.player, fresh.rng, 68);
+      expect(rolled.includes('ninja')).toBe(false);
+      expect(rolled.includes('perk_master')).toBe(false);
+      expect(rolled.includes('greater_regeneration')).toBe(false);
+    }
+    fresh.player.perks.dodger = 1;
+    fresh.player.perks.perk_expert = 1;
+    fresh.player.perks.regeneration = 1;
+    const unlockedPool = rollPerkChoices(fresh.player, fresh.rng, 68);
+    expect(unlockedPool.includes('ninja')).toBe(true);
+    expect(unlockedPool.includes('perk_master')).toBe(true);
+    expect(unlockedPool.includes('greater_regeneration')).toBe(true);
+
+    // Quest exclusions (noQuest)
+    const questPool = rollPerkChoices(fresh.player, fresh.rng, 68, undefined, {
+      mode: 'quest',
+      score: 5000,
+    });
+    for (const id of questPool) {
+      expect(PERK_DEFS[id].noQuest).toBeFalsy();
+    }
+
+    // Death Clock exclusions (blockedByDeathClock)
+    fresh.player.perks.death_clock = 1;
+    fresh.player.deathClockTimer = 30;
+    const dcPool = rollPerkChoices(fresh.player, fresh.rng, 68, undefined, {
+      mode: 'survival',
+      score: 5000,
+    });
+    for (const id of dcPool) {
+      expect(PERK_DEFS[id].blockedByDeathClock).toBeFalsy();
+    }
+  });
+
+  it('Crimsonland combat & reload perks: anxious, stationary, angry, regression, ammo within, tough, poison, damage', () => {
+    const sim = new GameSim({ seed: 1003 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    // 1. Anxious Loader shaves reload time on fresh fire tap
+    sim.player.perks.anxious_loader = 1;
+    const slot = sim.getActiveSlot();
+    slot.reloadDuration = 1.25;
+    slot.reloadTimer = 1.0;
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(slot.reloadTimer).toBeLessThan(1.0 - FIXED_DT - 0.04);
+
+    // 2. Stationary Reloader triples reload speed while standing still
+    const srSim = new GameSim({ seed: 1004 });
+    srSim.enemies = [];
+    srSim.spawns = [];
+    srSim.player.perks.stationary_reloader = 1;
+    const srSlot = srSim.getActiveSlot();
+    srSlot.reloadDuration = 1.25;
+    srSlot.reloadTimer = 1.0;
+    srSim.step(FIXED_DT, emptyInput());
+    expect(srSlot.reloadTimer).toBeCloseTo(1.0 - FIXED_DT * 3, 2);
+
+    // 3. Angry Reloader bursts plasma ring halfway through reload (>0.5s)
+    const arSim = new GameSim({ seed: 1005 });
+    arSim.enemies = [];
+    arSim.spawns = [];
+    arSim.projectiles = [];
+    arSim.player.perks.angry_reloader = 1;
+    const arSlot = arSim.getActiveSlot();
+    arSlot.reloadDuration = 1.25;
+    arSlot.reloadTimer = 0.64;
+    arSlot.angryReloadTriggered = false;
+    arSim.step(FIXED_DT * 2, emptyInput());
+    expect(arSim.projectiles.length).toBeGreaterThanOrEqual(7);
+
+    // 4. Regression Bullets fires during reload by spending XP
+    const rbSim = new GameSim({ seed: 1006 });
+    rbSim.enemies = [];
+    rbSim.spawns = [];
+    rbSim.projectiles = [];
+    rbSim.player.perks.regression_bullets = 1;
+    rbSim.player.xp = 200;
+    const rbSlot = rbSim.getActiveSlot();
+    rbSlot.reloadDuration = 1.25;
+    rbSlot.reloadTimer = 1.0;
+    rbSlot.fireCooldown = 0;
+    rbSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(rbSim.projectiles.length).toBe(1);
+    expect(rbSim.player.xp).toBeLessThan(200);
+
+    // 5. Ammunition Within fires during reload by spending HP
+    const awSim = new GameSim({ seed: 1007 });
+    awSim.enemies = [];
+    awSim.spawns = [];
+    awSim.projectiles = [];
+    awSim.player.perks.ammunition_within = 1;
+    awSim.player.hp = 80;
+    const awSlot = awSim.getActiveSlot();
+    awSlot.reloadDuration = 1.25;
+    awSlot.reloadTimer = 1.0;
+    awSlot.fireCooldown = 0;
+    awSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(awSim.projectiles.length).toBe(1);
+    expect(awSim.player.hp).toBeLessThan(80);
+
+    // 6. Uranium + Barrel Greaser + Doctor + Living Fortress boost damage & projectile speed
+    const baseSim = new GameSim({ seed: 1008 });
+    baseSim.enemies = [];
+    baseSim.spawns = [];
+    baseSim.projectiles = [];
+    baseSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    const baseDmg = baseSim.projectiles[0]!.damage;
+    const baseSpd = Math.hypot(baseSim.projectiles[0]!.vx, baseSim.projectiles[0]!.vy);
+
+    const dmgSim = new GameSim({ seed: 1008 });
+    dmgSim.enemies = [];
+    dmgSim.spawns = [];
+    dmgSim.projectiles = [];
+    dmgSim.player.perks.uranium_bullets = 1;
+    dmgSim.player.perks.barrel_greaser = 1;
+    dmgSim.player.perks.doctor = 1;
+    dmgSim.player.livingFortressBonus = 0.5;
+    dmgSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(dmgSim.projectiles[0]!.damage).toBeGreaterThan(baseDmg * 2.5);
+    expect(Math.hypot(dmgSim.projectiles[0]!.vx, dmgSim.projectiles[0]!.vy)).toBeGreaterThan(baseSpd * 1.4);
+
+    // 7. Veins of Poison poisons unshielded melee attackers & Tough Reloader halves reload damage
+    const vSim = new GameSim({ seed: 1009 });
+    vSim.enemies = [];
+    vSim.spawns = [];
+    vSim.player.perks.veins_of_poison = 1;
+    vSim.player.perks.tough_reloader = 1;
+    vSim.player.invulnTimer = 0;
+    vSim.player.shield = 0;
+    vSim.getActiveSlot().reloadTimer = 1.0;
+    const attacker = vSim.spawnEnemy('grunt', 'any', vSim.player.x + 4, vSim.player.y);
+    attacker.hp = 100;
+    attacker.damage = 20;
+    vSim.step(FIXED_DT, emptyInput());
+    expect(attacker.poisonTimer).toBeGreaterThan(0);
+    expect(vSim.player.hp).toBe(90); // 20 * 0.5 = 10 dmg taken while reloading
+
+    // 8. My Favourite Weapon boosts clip size
+    const mfSim = new GameSim({ seed: 1010 });
+    const beforeClip = mfSim.getActiveSlot().maxClip;
+    mfSim.player.perkChoices = ['my_favourite_weapon'];
+    mfSim.player.pendingPerks = 1;
+    mfSim.applyPerkChoice(0);
+    expect(mfSim.getActiveSlot().maxClip).toBeGreaterThan(beforeClip);
+  });
+
+  it('Crimsonland timer, one-shot & survival perks: lean mean, instant winner, bandage, breathing room, lifeline, death clock, final revenge, hot tempered, fire cough, telekinetic, bonus economist', () => {
+    // 1. Lean Mean Exp. Machine grants raw XP over time
+    const lmSim = new GameSim({ seed: 1011 });
+    lmSim.enemies = [];
+    lmSim.spawns = [];
+    lmSim.player.perks.lean_mean_exp = 1;
+    lmSim.player.leanMeanTimer = 0.01;
+    lmSim.step(FIXED_DT, emptyInput());
+    expect(lmSim.player.xp).toBeGreaterThanOrEqual(10);
+
+    // 2. Instant Winner grants +2500 XP
+    const iwSim = new GameSim({ seed: 1012 });
+    iwSim.player.perkChoices = ['instant_winner'];
+    iwSim.player.pendingPerks = 1;
+    iwSim.applyPerkChoice(0);
+    expect(iwSim.player.xpLevel).toBeGreaterThan(1);
+
+    // 3. Bandage heals 15-50 HP
+    const bSim = new GameSim({ seed: 1013 });
+    bSim.player.hp = 20;
+    bSim.player.perkChoices = ['bandage'];
+    bSim.player.pendingPerks = 1;
+    bSim.applyPerkChoice(0);
+    expect(bSim.player.hp).toBeGreaterThanOrEqual(35);
+    expect(bSim.player.hp).toBeLessThanOrEqual(70);
+
+    // 4. Breathing Room drops HP to ~1/3, vaporizes non-bosses & frees carried survivors cleanly
+    const brSim = new GameSim({ seed: 1014 });
+    brSim.enemies = [];
+    brSim.spawns = [];
+    const carrier = brSim.spawnEnemy('grunt', 'any', brSim.player.x + 120, brSim.player.y);
+    const captive = brSim.survivors[0]!;
+    if (captive) {
+      carrier.carryingSurvivorId = captive.id;
+      captive.capturedByEnemyId = carrier.id;
+    }
+    brSim.spawnEnemy('grunt', 'any', brSim.player.x + 200, brSim.player.y);
+    brSim.player.hp = 90;
+    brSim.player.perkChoices = ['breathing_room'];
+    brSim.player.pendingPerks = 1;
+    brSim.applyPerkChoice(0);
+    expect(brSim.player.hp).toBe(30);
+    expect(brSim.enemies.length).toBe(0);
+    if (captive) {
+      expect(captive.capturedByEnemyId).toBeNull();
+    }
+
+    // 5. Lifeline 50-50 vaporizes roughly half of non-boss enemies <=500 HP
+    const llSim = new GameSim({ seed: 1015 });
+    llSim.enemies = [];
+    llSim.spawns = [];
+    for (let i = 0; i < 6; i++) {
+      const g = llSim.spawnEnemy('grunt', 'any', 300 + i * 40, 300);
+      g.maxHp = 100;
+      g.hp = 100;
+    }
+    llSim.player.perkChoices = ['lifeline_50_50'];
+    llSim.player.pendingPerks = 1;
+    llSim.applyPerkChoice(0);
+    expect(llSim.enemies.length).toBe(3);
+
+    // 6. Death Clock grants hit immunity and kills player when timer hits 0
+    const dcSim = new GameSim({ seed: 1016 });
+    dcSim.enemies = [];
+    dcSim.spawns = [];
+    dcSim.player.perks.regeneration = 1;
+    dcSim.player.perkChoices = ['death_clock'];
+    dcSim.player.pendingPerks = 1;
+    dcSim.applyPerkChoice(0);
+    expect(dcSim.player.deathClockTimer).toBe(30);
+    expect(dcSim.player.perks.regeneration).toBeUndefined();
+    dcSim.player.invulnTimer = 0;
+    const hitter = dcSim.spawnEnemy('grunt', 'any', dcSim.player.x + 4, dcSim.player.y);
+    hitter.damage = 50;
+    dcSim.step(FIXED_DT, emptyInput());
+    expect(dcSim.player.hp).toBeGreaterThan(95);
+    dcSim.player.deathClockTimer = 0.01;
+    dcSim.step(FIXED_DT, emptyInput());
+    expect(dcSim.phase).toBe('game_over');
+
+    // 7. Final Revenge detonates 512px blast on melee death
+    const frSim = new GameSim({ seed: 1017 });
+    frSim.enemies = [];
+    frSim.spawns = [];
+    frSim.player.perks.final_revenge = 1;
+    frSim.player.invulnTimer = 0;
+    frSim.player.hp = 5;
+    const killer = frSim.spawnEnemy('grunt', 'any', frSim.player.x + 4, frSim.player.y);
+    killer.damage = 50;
+    const bystander = frSim.spawnEnemy('grunt', 'any', frSim.player.x + 200, frSim.player.y);
+    bystander.hp = 100;
+    frSim.step(FIXED_DT, emptyInput());
+    expect(frSim.phase).toBe('game_over');
+    expect(bystander.hp).toBe(0);
+
+    // 8. Hot Tempered & Fire Cough fire periodic projectiles
+    const htSim = new GameSim({ seed: 1018 });
+    htSim.enemies = [];
+    htSim.spawns = [];
+    htSim.projectiles = [];
+    htSim.player.perks.hot_tempered = 1;
+    htSim.player.hotTemperedTimer = 0.01;
+    htSim.player.perks.fire_cough = 1;
+    htSim.player.fireCoughTimer = 0.01;
+    htSim.step(FIXED_DT, emptyInput());
+    expect(htSim.projectiles.length).toBeGreaterThanOrEqual(9);
+
+    // 9. Telekinetic snatches XP pickup from afar after 0.55s aim hold
+    const tkSim = new GameSim({ seed: 1019 });
+    tkSim.enemies = [];
+    tkSim.spawns = [];
+    tkSim.player.perks.telekinetic = 1;
+    tkSim.pickups.push({
+      id: 9999,
+      kind: 'xp',
+      x: tkSim.player.x + 260,
+      y: tkSim.player.y,
+      vx: 0,
+      vy: 0,
+      radius: 7,
+      life: 16,
+      maxLife: 16,
+      bobPhase: 0,
+      xpValue: 50,
+      pickupDelay: 0,
+    });
+    const xpBefore = tkSim.player.xp;
+    for (let i = 0; i < 40; i++) {
+      tkSim.step(FIXED_DT, {
+        ...emptyInput(),
+        aimWorldX: tkSim.player.x + 260,
+        aimWorldY: tkSim.player.y,
+      });
+    }
+    expect(tkSim.player.xp).toBeGreaterThanOrEqual(xpBefore + 50);
+
+    // 10. Bonus Economist extends timed powerup durations by +50%
+    const beBase = new GameSim({ seed: 1020 });
+    beBase.collectPowerup('overdrive', beBase.player.x, beBase.player.y);
+    const beSim = new GameSim({ seed: 1020 });
+    beSim.player.perks.bonus_economist = 1;
+    beSim.collectPowerup('overdrive', beSim.player.x, beSim.player.y);
+    expect(beSim.player.overdriveTimer).toBeCloseTo(beBase.player.overdriveTimer * 1.5, 2);
+  });
+
+  it('Crimsonland 31-weapon parity: 36 weapons total, unlocks, and new weapon specials', () => {
+    expect(ALL_WEAPON_IDS.length).toBe(36);
+    expect(STARTER_WEAPONS.length).toBe(4);
+
+    // Every non-starter weapon is unlockable via Quest Mode
+    const starterSet = new Set(STARTER_WEAPONS);
+    for (const id of ALL_WEAPON_IDS) {
+      if (!starterSet.has(id)) {
+        expect(getUnlockQuestForWeapon(id), `missing unlock quest for ${id}`).toBeDefined();
+      }
+    }
+
+    // 1. Multi-Plasma fires a 5-bolt fan
+    const mpSim = new GameSim({ seed: 2001 });
+    mpSim.enemies = [];
+    mpSim.spawns = [];
+    mpSim.projectiles = [];
+    mpSim.player.slots[0] = mpSim.makeWeaponSlot('multi_plasma');
+    mpSim.player.activeSlot = 0;
+    mpSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(mpSim.projectiles.length).toBe(5);
+
+    // 2. Plasma Cannon bursts into a 12-bolt radial ring on impact
+    const pcSim = new GameSim({ seed: 2002 });
+    pcSim.enemies = [];
+    pcSim.spawns = [];
+    pcSim.projectiles = [];
+    pcSim.player.slots[0] = pcSim.makeWeaponSlot('plasma_cannon');
+    pcSim.player.activeSlot = 0;
+    const pcTarget = pcSim.spawnEnemy('hulk', 'any', pcSim.player.x + 40, pcSim.player.y);
+    pcTarget.hp = 500;
+    pcSim.step(FIXED_DT, { ...emptyInput(), fire: true, aimWorldX: pcTarget.x, aimWorldY: pcTarget.y });
+    for (let i = 0; i < 15 && pcSim.projectiles.length < 10; i++) {
+      pcSim.step(FIXED_DT, emptyInput());
+    }
+    expect(pcSim.projectiles.length).toBeGreaterThanOrEqual(10);
+
+    // 3. Blade Gun pierces and deals a 3.2x finisher on its final hit (pierce === 0)
+    const bgSim = new GameSim({ seed: 2003 });
+    bgSim.enemies = [];
+    bgSim.spawns = [];
+    const bgTarget = bgSim.spawnEnemy('grunt', 'any', 640, 420);
+    bgTarget.hp = 500;
+    bgTarget.maxHp = 500;
+    bgSim.projectiles = [
+      {
+        id: 1,
+        owner: 'player',
+        weaponId: 'blade_gun',
+        damageType: 'bullet',
+        x: 640,
+        y: 420,
+        prevX: 640,
+        prevY: 420,
+        vx: 200,
+        vy: 0,
+        radius: 6,
+        damage: 40,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#e2e8f0',
+        size: 6,
+        isBlade: true,
+        dead: false,
+      },
+    ];
+    bgSim.step(FIXED_DT, emptyInput());
+    expect(bgTarget.hp).toBeLessThanOrEqual(500 - 40 * 3.0);
+
+    // 4. Ion Cannon deals splash damage and erases nearby enemy bullets
+    const icSim = new GameSim({ seed: 2004 });
+    icSim.enemies = [];
+    icSim.spawns = [];
+    const icPrimary = icSim.spawnEnemy('hulk', 'any', 640, 420);
+    icPrimary.hp = 500;
+    const icSplash = icSim.spawnEnemy('grunt', 'any', 700, 420);
+    icSplash.hp = 200;
+    icSim.projectiles = [
+      {
+        id: 1,
+        owner: 'player',
+        weaponId: 'ion_cannon',
+        damageType: 'emp',
+        x: 640,
+        y: 420,
+        prevX: 640,
+        prevY: 420,
+        vx: 200,
+        vy: 0,
+        radius: 9,
+        damage: 100,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#22f3ff',
+        size: 9,
+        ionBlastRadius: 135,
+        dead: false,
+      },
+      {
+        id: 2,
+        owner: 'enemy',
+        damageType: 'acid',
+        x: 690,
+        y: 420,
+        prevX: 690,
+        prevY: 420,
+        vx: 0,
+        vy: 0,
+        radius: 5,
+        damage: 10,
+        life: 2,
+        maxLife: 2,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#a3e635',
+        size: 5,
+        dead: false,
+      },
+    ];
+    icSim.step(FIXED_DT, emptyInput());
+    expect(icSplash.hp).toBeLessThan(200);
+    expect(icSim.projectiles.some((pr) => pr.owner === 'enemy')).toBe(false);
+
+    // 5. Rocket Launcher accelerates in flight
+    const rlSim = new GameSim({ seed: 2005 });
+    rlSim.enemies = [];
+    rlSim.spawns = [];
+    rlSim.projectiles = [];
+    rlSim.player.slots[0] = rlSim.makeWeaponSlot('rocket_launcher');
+    rlSim.player.activeSlot = 0;
+    rlSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    const startSpd = Math.hypot(rlSim.projectiles[0]!.vx, rlSim.projectiles[0]!.vy);
+    for (let i = 0; i < 15; i++) rlSim.step(FIXED_DT, emptyInput());
+    const laterSpd = Math.hypot(rlSim.projectiles[0]!.vx, rlSim.projectiles[0]!.vy);
+    expect(laterSpd).toBeGreaterThan(startSpd + 80);
+
+    // 6. Mean Minigun slows player movement speed while held
+    const normSim = new GameSim({ seed: 2006 });
+    const slowSim = new GameSim({ seed: 2006 });
+    normSim.enemies = [];
+    slowSim.enemies = [];
+    normSim.spawns = [];
+    slowSim.spawns = [];
+    slowSim.player.slots[0] = slowSim.makeWeaponSlot('mean_minigun');
+    slowSim.player.activeSlot = 0;
+    const normStartX = normSim.player.x;
+    const slowStartX = slowSim.player.x;
+    for (let i = 0; i < 20; i++) {
+      normSim.step(FIXED_DT, { ...emptyInput(), moveX: 1 });
+      slowSim.step(FIXED_DT, { ...emptyInput(), moveX: 1 });
+    }
+    expect(slowSim.player.x - slowStartX).toBeLessThan((normSim.player.x - normStartX) * 0.7);
+
+    // 7. Pulse Gun reloads in ~0.15s and skips Angry Reloader (<= 0.5s)
+    const pgSim = new GameSim({ seed: 2007 });
+    pgSim.enemies = [];
+    pgSim.spawns = [];
+    pgSim.projectiles = [];
+    pgSim.player.perks.angry_reloader = 1;
+    pgSim.player.slots[0] = pgSim.makeWeaponSlot('pulse_gun');
+    pgSim.player.activeSlot = 0;
+    const pgSlot = pgSim.getActiveSlot();
+    pgSlot.clip = 0;
+    pgSlot.reloadDuration = 0.15;
+    pgSlot.reloadTimer = 0.15;
+    for (let i = 0; i < 12; i++) pgSim.step(FIXED_DT, emptyInput());
+    expect(pgSlot.reloadTimer).toBe(0);
+    expect(pgSlot.clip).toBe(pgSlot.maxClip);
+    expect(pgSim.projectiles.length).toBe(0);
   });
 });

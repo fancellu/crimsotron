@@ -19,7 +19,9 @@ export interface ProgressionData {
 export interface QuestClearResult {
   isNewBest: boolean;
   newlyUnlockedWeapon?: WeaponId;
+  newlyUnlockedBonusWeapon?: WeaponId;
   newlyUnlockedPerk?: PerkId;
+  newlyUnlockedBonusPerk?: PerkId;
   nextQuestId?: string;
 }
 
@@ -63,6 +65,11 @@ export class ProgressionStore {
       for (const [k, v] of Object.entries(raw.completedQuests)) {
         if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
           completedQuests[k] = v;
+          const q = getQuestById(k);
+          if (q?.unlockWeapon) weaponSet.add(q.unlockWeapon);
+          if (q?.unlockBonusWeapon) weaponSet.add(q.unlockBonusWeapon);
+          if (q?.unlockPerk) perkSet.add(q.unlockPerk);
+          if (q?.unlockBonusPerk) perkSet.add(q.unlockBonusPerk);
         }
       }
     }
@@ -125,17 +132,31 @@ export class ProgressionStore {
       newlyUnlockedWeapon = q.unlockWeapon;
     }
 
+    let newlyUnlockedBonusWeapon: WeaponId | undefined;
+    if (q.unlockBonusWeapon && !this.data.unlockedWeapons.includes(q.unlockBonusWeapon)) {
+      this.data.unlockedWeapons.push(q.unlockBonusWeapon);
+      newlyUnlockedBonusWeapon = q.unlockBonusWeapon;
+    }
+
     let newlyUnlockedPerk: PerkId | undefined;
     if (q.unlockPerk && !this.data.unlockedPerks.includes(q.unlockPerk)) {
       this.data.unlockedPerks.push(q.unlockPerk);
       newlyUnlockedPerk = q.unlockPerk;
     }
 
+    let newlyUnlockedBonusPerk: PerkId | undefined;
+    if (q.unlockBonusPerk && !this.data.unlockedPerks.includes(q.unlockBonusPerk)) {
+      this.data.unlockedPerks.push(q.unlockBonusPerk);
+      newlyUnlockedBonusPerk = q.unlockBonusPerk;
+    }
+
     this.save();
     return {
       isNewBest,
       newlyUnlockedWeapon,
+      newlyUnlockedBonusWeapon,
       newlyUnlockedPerk,
+      newlyUnlockedBonusPerk,
       nextQuestId: getNextQuest(questId)?.id,
     };
   }

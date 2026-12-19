@@ -59,7 +59,27 @@ export type WeaponId =
   | 'stormcaster'
   | 'shrinkifier'
   | 'splitter_gun'
-  | 'seeker_swarm';
+  | 'seeker_swarm'
+  // Crimsonland 31-weapon parity additions (19 obtainable weapons -> 36 total)
+  | 'assault_rifle'
+  | 'sawed_off'
+  | 'mean_minigun'
+  | 'multi_plasma'
+  | 'plasma_minigun'
+  | 'rocket_launcher'
+  | 'seeker_rockets'
+  | 'plasma_shotgun'
+  | 'blow_torch'
+  | 'rocket_minigun'
+  | 'pulse_gun'
+  | 'jackhammer'
+  | 'ion_rifle'
+  | 'ion_minigun'
+  | 'ion_cannon'
+  | 'blade_gun'
+  | 'plasma_cannon'
+  | 'gauss_shotgun'
+  | 'ion_shotgun';
 
 export type PowerupId =
   | 'medkit'
@@ -108,7 +128,45 @@ export type PerkId =
   | 'pyrokinetic'
   | 'long_distance_runner'
   | 'mr_melee'
-  | 'man_bomb';
+  | 'man_bomb'
+  // Crimsonland 57-perk parity additions (37 perks -> 68 total)
+  | 'lean_mean_exp'
+  | 'instant_winner'
+  | 'grim_deal'
+  | 'fatal_lottery'
+  | 'random_weapon'
+  | 'anxious_loader'
+  | 'final_revenge'
+  | 'telekinetic'
+  | 'perk_expert'
+  | 'unstoppable'
+  | 'regression_bullets'
+  | 'infernal_contract'
+  | 'poison_bullets'
+  | 'uranium_bullets'
+  | 'doctor'
+  | 'monster_vision'
+  | 'hot_tempered'
+  | 'bonus_economist'
+  | 'barrel_greaser'
+  | 'ammunition_within'
+  | 'veins_of_poison'
+  | 'ninja'
+  | 'highlander'
+  | 'jinxed'
+  | 'perk_master'
+  | 'reflex_boosted'
+  | 'greater_regeneration'
+  | 'breathing_room'
+  | 'death_clock'
+  | 'my_favourite_weapon'
+  | 'bandage'
+  | 'angry_reloader'
+  | 'stationary_reloader'
+  | 'fire_cough'
+  | 'living_fortress'
+  | 'tough_reloader'
+  | 'lifeline_50_50';
 
 export interface InputFrame {
   moveX: number;
@@ -158,6 +216,7 @@ export interface WeaponSlotState {
   reloadDuration: number;
   fireCooldown: number;
   shotCounter: number;
+  angryReloadTriggered?: boolean;
 }
 
 export interface PlayerState {
@@ -212,6 +271,16 @@ export interface PlayerState {
   pyrokineticTimer: number;
   radioactiveTimer: number;
   evilEyeTargetId: number | null;
+  // Crimsonland parity perk states
+  leanMeanTimer: number;
+  hotTemperedTimer: number;
+  fireCoughTimer: number;
+  jinxedTimer: number;
+  livingFortressBonus: number;
+  deathClockTimer: number;
+  doctorTargetId: number | null;
+  telekineticTargetId: number | null;
+  telekineticTimer: number;
 }
 
 export type InputDevice = 'kbm' | 'gamepad' | 'touch';
@@ -302,6 +371,10 @@ export interface ProjectileState {
   splitGen?: number;
   homing?: boolean;
   isShrink?: boolean;
+  accel?: number;
+  ionBlastRadius?: number;
+  isBlade?: boolean;
+  isPlasmaCannon?: boolean;
   dead: boolean;
 }
 

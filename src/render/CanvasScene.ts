@@ -684,11 +684,27 @@ export class CanvasScene {
         eCtx.stroke();
       }
 
-      // Ground shadow
-      sCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-      sCtx.beginPath();
-      sCtx.ellipse(px, py + e.radius * scale * 0.72, e.radius * scale * 0.85, e.radius * scale * 0.35, 0, 0, Math.PI * 2);
-      sCtx.fill();
+      // Ground shadow (replaced by bright yellow tactical halo with Monster Vision)
+      if ((sim.player.perks.monster_vision ?? 0) > 0) {
+        const mvR = e.radius * scale + 4;
+        sCtx.fillStyle = 'rgba(255, 232, 117, 0.32)';
+        sCtx.beginPath();
+        sCtx.arc(px, py, mvR, 0, Math.PI * 2);
+        sCtx.fill();
+        sCtx.strokeStyle = '#ffe875';
+        sCtx.lineWidth = 1;
+        sCtx.stroke();
+        eCtx.strokeStyle = 'rgba(255, 232, 117, 0.45)';
+        eCtx.lineWidth = 1.5;
+        eCtx.beginPath();
+        eCtx.arc(px, py, mvR, 0, Math.PI * 2);
+        eCtx.stroke();
+      } else {
+        sCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        sCtx.beginPath();
+        sCtx.ellipse(px, py + e.radius * scale * 0.72, e.radius * scale * 0.85, e.radius * scale * 0.35, 0, 0, Math.PI * 2);
+        sCtx.fill();
+      }
 
       const frame = Math.floor(e.animPhase) & 1;
       const sprite =
@@ -795,6 +811,16 @@ export class CanvasScene {
         sCtx.fillRect(px - bw / 2, py - dh / 2 - 5, Math.max(1, Math.round(bw * (e.hp / e.maxHp))), 2);
       }
 
+      // Doctor perk: crisp HP bar right below the enemy under your aim ray
+      if ((sim.player.perks.doctor ?? 0) > 0 && sim.player.doctorTargetId === e.id) {
+        const bw = Math.max(18, Math.round(e.radius * scale * 2.0));
+        const by = Math.round(py + dh / 2 + 4);
+        sCtx.fillStyle = '#09090b';
+        sCtx.fillRect(px - bw / 2 - 1, by - 1, bw + 2, 4);
+        sCtx.fillStyle = '#52b788';
+        sCtx.fillRect(px - bw / 2, by, Math.max(1, Math.round(bw * Math.max(0, e.hp / Math.max(1, e.maxHp)))), 2);
+      }
+
       if (isBoss) {
         this.addLight(e.x, e.y, 160, e.type === 'boss_omegatron' ? '#ff6a1a' : '#ff2a6d', 0.75);
       }
@@ -877,6 +903,57 @@ export class CanvasScene {
       eCtx.beginPath();
       eCtx.arc(ppx, ppy, 15, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
       eCtx.stroke();
+    }
+
+    // Living Fortress charge arc
+    if (p.livingFortressBonus > 0.05) {
+      const pct = Math.min(1, p.livingFortressBonus / 1.5);
+      sCtx.strokeStyle = '#ffe875';
+      sCtx.lineWidth = 1.5;
+      sCtx.beginPath();
+      sCtx.arc(ppx, ppy, 19, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      sCtx.stroke();
+    }
+
+    // Death Clock countdown arc
+    if (p.deathClockTimer > 0) {
+      const pct = Math.min(1, p.deathClockTimer / 30);
+      const col = Math.floor(sim.time * 8) % 2 === 0 ? '#ff006e' : '#ff4d6d';
+      sCtx.strokeStyle = col;
+      sCtx.lineWidth = 2;
+      sCtx.beginPath();
+      sCtx.arc(ppx, ppy, 22, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      sCtx.stroke();
+      eCtx.strokeStyle = col;
+      eCtx.lineWidth = 1.5;
+      eCtx.beginPath();
+      eCtx.arc(ppx, ppy, 22, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      eCtx.stroke();
+    }
+
+    // Telekinetic tractor beam & charge ring
+    if (p.telekineticTargetId !== null) {
+      const tkPk = sim.pickups.find((pk) => pk.id === p.telekineticTargetId);
+      if (tkPk) {
+        const tx = this.toScreenX(tkPk.x);
+        const ty = this.toScreenY(tkPk.y);
+        const pct = Math.min(1, p.telekineticTimer / 0.55);
+        sCtx.strokeStyle = '#22f3ff';
+        sCtx.lineWidth = 1.5;
+        sCtx.beginPath();
+        sCtx.moveTo(ppx, ppy);
+        sCtx.lineTo(tx, ty);
+        sCtx.stroke();
+        sCtx.beginPath();
+        sCtx.arc(tx, ty, 9, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+        sCtx.stroke();
+        eCtx.strokeStyle = '#22f3ff';
+        eCtx.lineWidth = 1.2;
+        eCtx.beginPath();
+        eCtx.moveTo(ppx, ppy);
+        eCtx.lineTo(tx, ty);
+        eCtx.stroke();
+      }
     }
 
     if (p.shield > 0) {

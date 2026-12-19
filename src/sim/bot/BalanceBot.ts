@@ -168,6 +168,13 @@ export class BalanceBot {
     const choices = sim.player.perkChoices;
     if (choices.length === 0) return 0;
     if (!this.profile.smartPerks) {
+      const safe: number[] = [];
+      for (let i = 0; i < choices.length; i++) {
+        if (PERK_DEFS[choices[i] as PerkId].botPriority >= 0) safe.push(i);
+      }
+      if (safe.length > 0) {
+        return safe[this.rng.int(0, safe.length - 1)]!;
+      }
       return this.rng.int(0, choices.length - 1);
     }
 
@@ -178,7 +185,15 @@ export class BalanceBot {
       const id = choices[i] as PerkId;
       const def = PERK_DEFS[id];
       let score = def.botPriority + this.rng.range(-4, 4);
-      if (hpLow && (id === 'regeneration' || id === 'thick_skinned' || id === 'vampiric' || id === 'ion_nova')) {
+      if (
+        hpLow &&
+        (id === 'regeneration' ||
+          id === 'greater_regeneration' ||
+          id === 'thick_skinned' ||
+          id === 'vampiric' ||
+          id === 'ion_nova' ||
+          id === 'bandage')
+      ) {
         score += 24;
       }
       // Slight synergy bonus if player carries a weapon matching perk's element
