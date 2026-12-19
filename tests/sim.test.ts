@@ -372,4 +372,51 @@ describe('GameSim core mechanics', () => {
     expect(g1.hp).toBeLessThanOrEqual(0);
     expect(h2.hp).toBeLessThan(500);
   });
+
+  it('Track D: executes Radioactive, Plaguebearer, Evil Eyes, Pyrokinetic, LDR, Mr. Melee, and Man Bomb', () => {
+    const sim = new GameSim({ seed: 601 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    // 1. Radioactive aura melts nearby enemy
+    sim.player.perks.radioactive = 1;
+    const radTarget = sim.spawnEnemy('hulk', 'any', sim.player.x + 60, sim.player.y);
+    const radHp = radTarget.hp;
+    for (let i = 0; i < 30; i++) sim.step(FIXED_DT, emptyInput());
+    expect(radTarget.hp).toBeLessThan(radHp);
+
+    // 2. Evil Eyes + Pyrokinetic freeze and flare aimed enemy
+    sim.player.perks.evil_eyes = 1;
+    sim.player.perks.pyrokinetic = 1;
+    const eyeTarget = sim.spawnEnemy('hulk', 'any', sim.player.x + 220, sim.player.y);
+    const eyeHp = eyeTarget.hp;
+    for (let i = 0; i < 40; i++) {
+      sim.step(FIXED_DT, { ...emptyInput(), aimWorldX: eyeTarget.x, aimWorldY: eyeTarget.y });
+    }
+    expect(eyeTarget.evilEyeFrozen).toBe(true);
+    expect(eyeTarget.hp).toBeLessThan(eyeHp);
+
+    // 3. Long Distance Runner builds momentum while moving
+    sim.player.perks.long_distance_runner = 1;
+    for (let i = 0; i < 30; i++) sim.step(FIXED_DT, { ...emptyInput(), moveX: 1 });
+    expect(sim.player.runMomentum).toBeGreaterThan(0.4);
+
+    // 4. Plaguebearer + Mr. Melee trigger on melee contact
+    sim.player.perks.plaguebearer = 1;
+    sim.player.perks.mr_melee = 1;
+    sim.player.invulnTimer = 0;
+    const biter = sim.spawnEnemy('grunt', 'any', sim.player.x + 5, sim.player.y);
+    biter.hp = 120;
+    biter.maxHp = 120;
+    sim.step(FIXED_DT, emptyInput());
+    expect(biter.plagueTimer).toBeGreaterThan(0);
+    expect(biter.hp).toBeLessThan(120);
+
+    // 5. Man Bomb triggers 12-bolt plasma ring after standing still 3s
+    sim.player.perks.man_bomb = 1;
+    sim.projectiles = [];
+    sim.player.standStillTimer = 2.95;
+    sim.step(FIXED_DT * 4, emptyInput());
+    expect(sim.projectiles.length).toBeGreaterThanOrEqual(12);
+  });
 });

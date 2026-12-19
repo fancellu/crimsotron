@@ -167,6 +167,11 @@ export class GameSim {
       nearbyWeaponPickupId: null,
       weaponDropsUsed: 0,
       spreadBloom: 0,
+      runMomentum: 0,
+      standStillTimer: 0,
+      pyrokineticTimer: 0,
+      radioactiveTimer: 0,
+      evilEyeTargetId: null,
     };
   }
 
@@ -401,6 +406,9 @@ export class GameSim {
     // Compute ambient time-slow intensity (for GLSL shader & audio)
     this.timeSlowFactor = this.computeTimeSlowFactor();
 
+    // Track D: aim-ray targeting perks (Evil Eyes & Pyrokinetic) + Radioactive aura
+    this.updateActivePerkAuras(dt);
+
     // Update entities
     this.updateSurvivors(dt);
     this.updateHazards(dt);
@@ -625,10 +633,48 @@ export class GameSim {
     const baseSpeed = 248;
     const speedMult =
       (1 + this.perkLevel('dodger') * 0.12) *
+      (1 + this.perkLevel('long_distance_runner') * 0.35 * p.runMomentum) *
       (p.overdriveTimer > 0 ? 1.28 : 1) *
       (p.shepherdTimer > 0 ? 1.2 : 1) *
       (p.reflexBoostTimer > 0 ? 0.85 : 1);
     const maxSpeed = baseSpeed * speedMult;
+
+    // Track D: Long Distance Runner momentum & Man Bomb stand-still timer
+    if (mag > 0.15) {
+      p.runMomentum = Math.min(1, p.runMomentum + dt / 0.85);
+      p.standStillTimer = 0;
+    } else {
+      p.runMomentum = 0;
+      if (this.perkLevel('man_bomb') > 0) {
+        p.standStillTimer += dt;
+        if (p.standStillTimer >= 3.0) {
+          p.standStillTimer = 0;
+          const mbLvl = this.perkLevel('man_bomb');
+          this.spawnShockwave(p.x, p.y, 150, 0.032, '#ff2a6d', false);
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            this.spawnProjectile({
+              owner: 'player',
+              damageType: 'laser',
+              x: p.x + Math.cos(a) * (p.radius + 6),
+              y: p.y + Math.sin(a) * (p.radius + 6),
+              vx: Math.cos(a) * 620,
+              vy: Math.sin(a) * 620,
+              radius: 5,
+              damage: (48 + 20 * (mbLvl - 1)) * this.getGlobalDamageMult(),
+              life: 0.9,
+              maxLife: 0.9,
+              pierce: 2,
+              bounces: 0,
+              knockback: 130,
+              hitIds: [],
+              color: '#ff2a6d',
+              size: 5,
+            });
+          }
+        }
+      }
+    }
 
     if (p.dashTimer > 0) {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
@@ -1307,6 +1353,8 @@ export class GameSim {
       variant,
       scale,
       flankBearing: this.rng.range(0, Math.PI * 2),
+      plagueTimer: 0,
+      evilEyeFrozen: false,
     };
     this.enemies.push(e);
 
@@ -1406,6 +1454,63 @@ export class GameSim {
       xpValue: value,
       pickupDelay: 0,
     });
+  }
+
+  private updateActivePerkAuras(dt: number): void {
+    const p = this.player;
+    const radLvl = this.perkLevel('radioactive');
+    if (radLvl > 0) {
+      p.radioactiveTimer -= dt;
+      if (p.radioactiveTimer <= 0) {
+        p.radioactiveTimer = 0.33;
+        const radius = 115;
+        for (const e of [...this.enemies]) {
+          if (e.hp <= 0) continue;
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d <= radius + e.radius) {
+            const dmg = Math.max(4, (radius - d) * 0.24) * radLvl;
+            this.damageEnemy(e, dmg, 'poison', 0, 0, true);
+          }
+        }
+      }
+    }
+
+    // Find enemy closest to player's aim ray (for Evil Eyes & Pyrokinetic)
+    const hasEvil = this.perkLevel('evil_eyes') > 0;
+    const hasPyro = this.perkLevel('pyrokinetic') > 0;
+    let aimed: EnemyState | null = null;
+    if (hasEvil || hasPyro) {
+      const ax = Math.cos(p.aimAngle);
+      const ay = Math.sin(p.aimAngle);
+      let bestPerp = Infinity;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const ex = e.x - p.x;
+        const ey = e.y - p.y;
+        const proj = ex * ax + ey * ay;
+        if (proj < 12 || proj > 650) continue;
+        const perp = Math.abs(ex * -ay + ey * ax);
+        if (perp <= e.radius + 22 && perp < bestPerp) {
+          bestPerp = perp;
+          aimed = e;
+        }
+      }
+    }
+
+    p.evilEyeTargetId = hasEvil && aimed ? aimed.id : null;
+    for (const e of this.enemies) {
+      e.evilEyeFrozen = hasEvil && aimed !== null && e.id === aimed.id;
+    }
+
+    if (hasPyro && aimed) {
+      p.pyrokineticTimer -= dt;
+      if (p.pyrokineticTimer <= 0) {
+        p.pyrokineticTimer = 0.55;
+        const dmg = 26 * this.perkLevel('pyrokinetic') * (1 + this.perkLevel('pyromaniac') * 0.35);
+        this.damageEnemy(aimed, dmg, 'fire', 0, 0, false);
+        this.spawnHazard('fire', aimed.x, aimed.y, 34, 1.4, 22, 'player');
+      }
+    }
   }
 
   private updateSurvivors(dt: number): void {
@@ -2130,19 +2235,37 @@ export class GameSim {
       }
 
       const isBoss = e.tags.includes('boss');
-      const frozen = p.freezeTimer > 0 && !isBoss;
+      const frozen = (p.freezeTimer > 0 && !isBoss) || (e.evilEyeFrozen && !isBoss);
       const stunned = e.empStunTimer > 0 || frozen;
       const reflexMult =
         p.reflexBoostTimer > 0 ? 1 - 0.65 * Math.min(1, p.reflexBoostTimer / 1.0) : 1;
       const slowMult =
         (e.slowTimer > 0 ? 0.45 : 1) *
         (p.freezeTimer > 0 && isBoss ? 0.35 : 1) *
+        (e.evilEyeFrozen && isBoss ? 0.4 : 1) *
         reflexMult;
       const moveDt = dt * (stunned ? 0 : slowMult);
 
+      // Track D: Plaguebearer DoT + contagion spread + fleeing
+      if (e.plagueTimer > 0) {
+        e.plagueTimer = Math.max(0, e.plagueTimer - dt);
+        this.damageEnemy(e, 26 * dt, 'poison', 0, 0, true);
+        if (e.hp <= 0) continue;
+        // Spread to nearby un-infected enemies under 180 max HP
+        for (const o of this.enemies) {
+          if (o.id === e.id || o.plagueTimer > 0 || o.maxHp >= 180 || o.tags.includes('boss')) continue;
+          if (distSq(e.x, e.y, o.x, o.y) <= 52 * 52) {
+            o.plagueTimer = 6.0;
+          }
+        }
+      }
+
       if (!stunned) {
-        if (p.energizerTimer > 0 && !isBoss && e.maxHp < 400 && e.speed > 0) {
-          // Flee from energized player!
+        if (
+          (p.energizerTimer > 0 && !isBoss && e.maxHp < 400 && e.speed > 0) ||
+          (e.plagueTimer > 0 && !isBoss && e.speed > 0)
+        ) {
+          // Flee from player!
           const fx = e.x - p.x;
           const fy = e.y - p.y;
           const fd = Math.hypot(fx, fy) || 1;
@@ -2199,6 +2322,24 @@ export class GameSim {
         }
         if (p.freezeTimer > 0 && !e.tags.includes('boss')) {
           continue; // Frozen enemies cannot bite you
+        }
+        // Track D: Plaguebearer contact infection
+        if (this.perkLevel('plaguebearer') > 0 && !e.tags.includes('boss') && e.maxHp < 180) {
+          e.plagueTimer = Math.max(e.plagueTimer, 6.0);
+        }
+        // Track D: Mr. Melee counter-blast
+        if (this.perkLevel('mr_melee') > 0) {
+          const dx = e.x - p.x;
+          const dy = e.y - p.y;
+          const d = Math.hypot(dx, dy) || 1;
+          this.damageEnemy(
+            e,
+            45 * this.perkLevel('mr_melee'),
+            'lightning',
+            (dx / d) * 240,
+            (dy / d) * 240
+          );
+          if (e.hp <= 0) continue;
         }
         this.hurtPlayer(e.damage, e.type);
         if (e.type === 'electrode') {

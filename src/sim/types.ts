@@ -101,7 +101,14 @@ export type PerkId =
   | 'hot_swap'
   | 'shepherd'
   | 'piercing_core'
-  | 'glass_cannon';
+  | 'glass_cannon'
+  | 'radioactive'
+  | 'plaguebearer'
+  | 'evil_eyes'
+  | 'pyrokinetic'
+  | 'long_distance_runner'
+  | 'mr_melee'
+  | 'man_bomb';
 
 export interface InputFrame {
   moveX: number;
@@ -195,6 +202,12 @@ export interface PlayerState {
   nearbyWeaponPickupId: number | null;
   weaponDropsUsed: number;
   spreadBloom: number;
+  // Track D: rule-bending perk states
+  runMomentum: number;
+  standStillTimer: number;
+  pyrokineticTimer: number;
+  radioactiveTimer: number;
+  evilEyeTargetId: number | null;
 }
 
 export type InputDevice = 'kbm' | 'gamepad' | 'touch';
@@ -244,6 +257,9 @@ export interface EnemyState {
   variant?: EnemyVariant;
   scale: number;
   flankBearing: number;
+  // Track D: rule-bending perk states
+  plagueTimer: number;
+  evilEyeFrozen: boolean;
 }
 
 export interface ProjectileState {

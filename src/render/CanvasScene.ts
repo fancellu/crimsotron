@@ -706,6 +706,27 @@ export class CanvasScene {
         eCtx.arc(px, py, e.radius * scale + 4, 0, Math.PI * 2);
         eCtx.stroke();
       }
+      if (e.plagueTimer > 0) {
+        sCtx.strokeStyle = '#7dff3b';
+        sCtx.lineWidth = 1.5;
+        sCtx.beginPath();
+        sCtx.arc(px, py, e.radius * scale + 5, 0, Math.PI * 2);
+        sCtx.stroke();
+        eCtx.fillStyle = '#42e66a';
+        eCtx.fillRect(px - 2, py - dh / 2 - 4, 4, 3);
+      }
+      if (e.evilEyeFrozen) {
+        sCtx.strokeStyle = '#c084fc';
+        sCtx.lineWidth = 1.5;
+        sCtx.beginPath();
+        sCtx.arc(px, py, e.radius * scale + 6, 0, Math.PI * 2);
+        sCtx.stroke();
+        eCtx.strokeStyle = '#c084fc';
+        eCtx.lineWidth = 1.5;
+        eCtx.beginPath();
+        eCtx.arc(px, py, e.radius * scale + 6, 0, Math.PI * 2);
+        eCtx.stroke();
+      }
       if (sim.player.freezeTimer > 0 && !isBoss) {
         sCtx.fillStyle = 'rgba(125, 211, 252, 0.35)';
         sCtx.fillRect(px - dw / 2, py - dh / 2, dw, dh);
@@ -775,6 +796,41 @@ export class CanvasScene {
     sCtx.moveTo(ppx + Math.cos(p.aimAngle) * 4, ppy - 1 + Math.sin(p.aimAngle) * 4);
     sCtx.lineTo(gunX, gunY - 1);
     sCtx.stroke();
+
+    // Track D: Radioactive green proximity aura & Man Bomb charge ring
+    if ((p.perks.radioactive ?? 0) > 0) {
+      const rr = Math.round(115 * scale);
+      sCtx.save();
+      sCtx.globalAlpha = 0.14;
+      sCtx.fillStyle = '#42e66a';
+      sCtx.beginPath();
+      sCtx.arc(ppx, ppy, rr, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.globalAlpha = 0.45;
+      sCtx.strokeStyle = '#42e66a';
+      sCtx.lineWidth = 1;
+      sCtx.stroke();
+      sCtx.restore();
+      eCtx.save();
+      eCtx.globalAlpha = 0.25;
+      eCtx.strokeStyle = '#42e66a';
+      eCtx.beginPath();
+      eCtx.arc(ppx, ppy, rr, 0, Math.PI * 2);
+      eCtx.stroke();
+      eCtx.restore();
+    }
+    if ((p.perks.man_bomb ?? 0) > 0 && p.standStillTimer > 0.15) {
+      const pct = Math.min(1, p.standStillTimer / 3.0);
+      sCtx.strokeStyle = '#ff2a6d';
+      sCtx.lineWidth = 2;
+      sCtx.beginPath();
+      sCtx.arc(ppx, ppy, 15, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      sCtx.stroke();
+      eCtx.strokeStyle = '#ff2a6d';
+      eCtx.beginPath();
+      eCtx.arc(ppx, ppy, 15, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      eCtx.stroke();
+    }
 
     if (p.shield > 0) {
       sCtx.strokeStyle = 'rgba(56, 189, 248, 0.72)';

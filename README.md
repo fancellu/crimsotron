@@ -27,7 +27,7 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
   - `Bullet`, `Fire`, `Laser`, `Acid`, `EMP`, `Time-Slow`, `Poison`, `Lightning`
   - Combos: **Fire + Poison** (*Toxic Blast*), **Acid + Lightning** (*Electrolysis*), **EMP + Laser** (*Shatter Beam*), **Time-Slow + Bullet** (*Execution*)
 - **17 Unlockable & Droppable Weapons**: Carry up to 3 weapons, swap on the fly, drop weapons onto the arena (`G` / `Q` / `B`), or weaponize drops as elemental grenades with the **Volatile Toss** perk. Includes *Shrinkifier 5K*, *Splitter Gun*, *Seeker Swarm*, and snowballing *Helios Rail*.
-- **24 Perks**: Crimsonland-style level-up perk cards shaping your build (e.g., *Pyromaniac*, *Toxic Avenger*, *High Voltage*, *Chrono Mastery*, *Hot Swap*, *Shepherd*, *Volatile Toss*, *Ion Nova*).
+- **31 Perks**: Crimsonland-style level-up perk cards shaping your build (e.g., *Pyromaniac*, *Toxic Avenger*, *High Voltage*, *Chrono Mastery*, *Hot Swap*, *Shepherd*, *Volatile Toss*, *Ion Nova*, *Radioactive*, *Plaguebearer*, *Evil Eyes*, *Pyrokinetic*, *Long Dist. Runner*, *Mr. Melee*, *Man Bomb*).
 - **Robotron & Llamatron Chaos**: Rescue waving humans and cyber-llamas for escalating combo multipliers before Brains mutate them into Progs!
 - **10 Handcrafted Levels + Endless Overdrive**: Easy onboarding in Level 1 (*Boot Sector*) scaling up to the **Overseer Mk.I** mid-boss (Level 5) and **OMEGA-TRON** final boss (Level 10).
 - **Procedural Software Audio**: WebAudio synthesizer with distinct voices for all 8 damage types, explosions, combo chimes, synth llama bleats, and an adaptive lookahead synthwave/chiptune music sequencer that slows down during Time-Slow.

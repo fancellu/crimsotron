@@ -334,6 +334,24 @@ export class BalanceBot {
       fy += (toCenterY / cDist) * 0.7;
     }
 
+    // Close distance if holding a shorter-range weapon (e.g., Arc Tesla / Flamer) and target is frozen or out of range
+    if (target) {
+      const def = WEAPON_DEFS[active.weaponId];
+      const effectiveRange =
+        def.special === 'chain_lightning'
+          ? 290
+          : def.special === 'flame'
+            ? 170
+            : def.projectileSpeed > 0
+              ? def.projectileSpeed * def.projectileLife * 0.85
+              : 550;
+      const td = Math.hypot(target.x - p.x, target.y - p.y);
+      if (td > effectiveRange) {
+        fx += ((target.x - p.x) / Math.max(1, td)) * 2.8;
+        fy += ((target.y - p.y) / Math.max(1, td)) * 2.8;
+      }
+    }
+
     // Attraction toward beneficial pickups
     const bestPickup = this.pickBestPickup(sim);
     if (bestPickup && closestThreatDist > 75) {
