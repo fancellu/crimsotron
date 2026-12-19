@@ -1,0 +1,293 @@
+import type { Rng } from '../rng';
+import type { DamageType, PerkId, PlayerState } from '../types';
+
+export interface PerkDef {
+  id: PerkId;
+  name: string;
+  tag: 'WEAPON' | 'ELEMENT' | 'SURVIVAL' | 'UTILITY';
+  color: string;
+  description: string;
+  maxStacks: number;
+  weight: number;
+  botPriority: number;
+  synergyType?: DamageType;
+}
+
+export const PERK_DEFS: Record<PerkId, PerkDef> = {
+  fast_loader: {
+    id: 'fast_loader',
+    name: 'Fast Loader',
+    tag: 'WEAPON',
+    color: '#ffe875',
+    description: '+30% reload speed across all weapons.',
+    maxStacks: 3,
+    weight: 10,
+    botPriority: 72,
+  },
+  sharpshooter: {
+    id: 'sharpshooter',
+    name: 'Sharpshooter',
+    tag: 'WEAPON',
+    color: '#ffd166',
+    description: '+15% crit chance and +20% bullet damage.',
+    maxStacks: 3,
+    weight: 10,
+    botPriority: 78,
+  },
+  pyromaniac: {
+    id: 'pyromaniac',
+    name: 'Pyromaniac',
+    tag: 'ELEMENT',
+    color: '#ff6a1a',
+    description: '+35% fire damage, longer burns & bigger napalm.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 68,
+    synergyType: 'fire',
+  },
+  toxic_avenger: {
+    id: 'toxic_avenger',
+    name: 'Toxic Avenger',
+    tag: 'ELEMENT',
+    color: '#42e66a',
+    description: '+40% poison & acid damage. Bigger toxic death clouds.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 70,
+    synergyType: 'poison',
+  },
+  high_voltage: {
+    id: 'high_voltage',
+    name: 'High Voltage',
+    tag: 'ELEMENT',
+    color: '#69c8ff',
+    description: 'Lightning jumps +2 targets and deals +30% damage.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 74,
+    synergyType: 'lightning',
+  },
+  emp_overcharge: {
+    id: 'emp_overcharge',
+    name: 'EMP Overcharge',
+    tag: 'ELEMENT',
+    color: '#22f3ff',
+    description: '+40% EMP radius & stun time; clears wider bullet arcs.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 76,
+    synergyType: 'emp',
+  },
+  chrono_mastery: {
+    id: 'chrono_mastery',
+    name: 'Chrono Mastery',
+    tag: 'ELEMENT',
+    color: '#b46cff',
+    description: 'Longer slows; dashing leaves a time-dilation bubble.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 75,
+    synergyType: 'timeslow',
+  },
+  bloody_mess: {
+    id: 'bloody_mess',
+    name: 'Bloody Mess',
+    tag: 'WEAPON',
+    color: '#ff4d6d',
+    description: '+18% global damage & extra explosive carnage.',
+    maxStacks: 3,
+    weight: 8,
+    botPriority: 88,
+  },
+  swift_learner: {
+    id: 'swift_learner',
+    name: 'Swift Learner',
+    tag: 'UTILITY',
+    color: '#72efdd',
+    description: '+25% XP earned from kills and rescues.',
+    maxStacks: 2,
+    weight: 7,
+    botPriority: 64,
+  },
+  dodger: {
+    id: 'dodger',
+    name: 'Dodger',
+    tag: 'SURVIVAL',
+    color: '#80ed99',
+    description: '+12% move speed and -25% dash cooldown.',
+    maxStacks: 3,
+    weight: 10,
+    botPriority: 84,
+  },
+  regeneration: {
+    id: 'regeneration',
+    name: 'Regeneration',
+    tag: 'SURVIVAL',
+    color: '#52b788',
+    description: 'Slowly regenerates 2.2 HP per second.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 86,
+  },
+  thick_skinned: {
+    id: 'thick_skinned',
+    name: 'Thick Skinned',
+    tag: 'SURVIVAL',
+    color: '#90e0ef',
+    description: '+35 max HP (heals +35) and -12% damage taken.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 85,
+  },
+  vampiric: {
+    id: 'vampiric',
+    name: 'Vampiric',
+    tag: 'SURVIVAL',
+    color: '#e63946',
+    description: 'Heal +2 HP for every 5 enemies eliminated.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 82,
+  },
+  bonus_magnet: {
+    id: 'bonus_magnet',
+    name: 'Bonus Magnet',
+    tag: 'UTILITY',
+    color: '#c77dff',
+    description: 'Strong pickup pull radius & +30% powerup duration.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 60,
+  },
+  trigger_happy: {
+    id: 'trigger_happy',
+    name: 'Trigger Happy',
+    tag: 'WEAPON',
+    color: '#fca311',
+    description: '+22% fire rate across every weapon.',
+    maxStacks: 3,
+    weight: 10,
+    botPriority: 89,
+  },
+  extended_mags: {
+    id: 'extended_mags',
+    name: 'Extended Mags',
+    tag: 'WEAPON',
+    color: '#e9c46a',
+    description: '+35% clip size on every weapon.',
+    maxStacks: 3,
+    weight: 9,
+    botPriority: 70,
+  },
+  ricochet: {
+    id: 'ricochet',
+    name: 'Ricochet',
+    tag: 'WEAPON',
+    color: '#ffd60a',
+    description: 'Projectiles bounce off arena walls (+1 bounce).',
+    maxStacks: 2,
+    weight: 7,
+    botPriority: 62,
+  },
+  elemental_catalyst: {
+    id: 'elemental_catalyst',
+    name: 'Elemental Catalyst',
+    tag: 'ELEMENT',
+    color: '#ff99c8',
+    description: '+40% elemental synergy combo damage & radius.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 79,
+  },
+  volatile_toss: {
+    id: 'volatile_toss',
+    name: 'Volatile Toss',
+    tag: 'ELEMENT',
+    color: '#ff7b00',
+    description: 'Dropped weapons detonate as elemental grenades!',
+    maxStacks: 2,
+    weight: 7,
+    botPriority: 58,
+  },
+  ion_nova: {
+    id: 'ion_nova',
+    name: 'Ion Nova',
+    tag: 'SURVIVAL',
+    color: '#00f5d4',
+    description: 'Taking damage emits an EMP shockwave clearing bullets.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 80,
+  },
+  hot_swap: {
+    id: 'hot_swap',
+    name: 'Hot Swap',
+    tag: 'WEAPON',
+    color: '#ffbe0b',
+    description: 'Holstered guns reload automatically; swap grants +25% RoF.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 73,
+  },
+  shepherd: {
+    id: 'shepherd',
+    name: 'Shepherd',
+    tag: 'UTILITY',
+    color: '#aacc00',
+    description: 'Rescues heal +12 HP and boost speed & damage briefly.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 66,
+  },
+  piercing_core: {
+    id: 'piercing_core',
+    name: 'Piercing Core',
+    tag: 'WEAPON',
+    color: '#ff2a6d',
+    description: 'Bullets & lasers pierce +1 additional enemy.',
+    maxStacks: 2,
+    weight: 8,
+    botPriority: 81,
+  },
+  glass_cannon: {
+    id: 'glass_cannon',
+    name: 'Glass Cannon',
+    tag: 'WEAPON',
+    color: '#ff006e',
+    description: '+40% total damage, -15 max HP.',
+    maxStacks: 1,
+    weight: 5,
+    botPriority: 55,
+  },
+};
+
+export const ALL_PERK_IDS: readonly PerkId[] = Object.keys(PERK_DEFS) as PerkId[];
+
+export function rollPerkChoices(player: PlayerState, rng: Rng, count = 4): PerkId[] {
+  const pool = ALL_PERK_IDS.filter((id) => {
+    const def = PERK_DEFS[id];
+    const owned = player.perks[id] ?? 0;
+    if (owned >= def.maxStacks) return false;
+    if (id === 'glass_cannon' && player.maxHp <= 45) return false;
+    return true;
+  });
+
+  const chosen: PerkId[] = [];
+  const available = [...pool];
+  while (chosen.length < count && available.length > 0) {
+    let totalWeight = 0;
+    for (const id of available) totalWeight += PERK_DEFS[id].weight;
+    let r = rng.next() * totalWeight;
+    let pickedIdx = 0;
+    for (let i = 0; i < available.length; i++) {
+      r -= PERK_DEFS[available[i]!].weight;
+      if (r <= 0) {
+        pickedIdx = i;
+        break;
+      }
+    }
+    chosen.push(available[pickedIdx]!);
+    available.splice(pickedIdx, 1);
+  }
+  return chosen;
+}

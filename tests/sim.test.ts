@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import { GameSim } from '../src/sim/GameSim';
+import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
+import { FIXED_DT, emptyInput } from '../src/sim/types';
+
+describe('GameSim core mechanics', () => {
+  it('normalizes diagonal W+D movement to exact unit speed (no sqrt(2) exploit)', () => {
+    const simDiag = new GameSim({ seed: 42 });
+    const simRight = new GameSim({ seed: 42 });
+    simDiag.enemies = [];
+    simRight.enemies = [];
+    simDiag.spawns = [];
+    simRight.spawns = [];
+
+    const startX = simDiag.player.x;
+    const startY = simDiag.player.y;
+
+    for (let i = 0; i < 30; i++) {
+      const dIn = emptyInput();
+      dIn.moveX = 1;
+      dIn.moveY = -1; // W + D raw unnormalized input
+      simDiag.step(FIXED_DT, dIn);
+
+      const rIn = emptyInput();
+      rIn.moveX = 1;
+      rIn.moveY = 0;
+      simRight.step(FIXED_DT, rIn);
+    }
+
+    const dx = simDiag.player.x - startX;
+    const dy = simDiag.player.y - startY;
+    const diagDist = Math.hypot(dx, dy);
+    const rightDist = simRight.player.x - startX;
+
+    // Speed matches straight movement within 1%
+    expect(diagDist).toBeCloseTo(rightDist, 0);
+    // Exact 45-degree angle (dx === -dy)
+    expect(dx).toBeCloseTo(-dy, 1);
+  });
+
+  it('applies all 8 damage types and triggers all 4 elemental synergies', () => {
+    const sim = new GameSim({ seed: 101 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    const dummy = sim.spawnEnemy('boss_omegatron', 'any', 640, 420);
+    dummy.hp = 50000;
+    dummy.maxHp = 50000;
+
+    // 1. Poison + Fire => TOXIC BLAST
+    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
+    expect(dummy.poisonStacks).toBe(1);
+    const evFire = sim.step(FIXED_DT, emptyInput());
+    void evFire;
+    sim.damageEnemy(dummy, 25, 'fire', 0, 0);
+    expect(dummy.burnTimer).toBeGreaterThan(0);
+
+    // 2. Acid + Lightning => ELECTROLYSIS
+    sim.damageEnemy(dummy, 20, 'acid', 0, 0);
+    expect(dummy.acidTimer).toBeGreaterThan(0);
+    sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
+
+    // 3. EMP + Laser => SHATTER BEAM
+    sim.damageEnemy(dummy, 20, 'emp', 0, 0);
+    expect(dummy.empStunTimer).toBeGreaterThan(0);
+    sim.damageEnemy(dummy, 25, 'laser', 0, 0);
+
+    // 4. Time-Slow + Bullet => EXECUTION
+    sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
+    expect(dummy.slowTimer).toBeGreaterThan(0);
+    sim.damageEnemy(dummy, 25, 'bullet', 0, 0);
+
+    expect(sim.telemetry.combos).toBe(4);
+    expect(sim.getDamageTypesUsed().sort()).toEqual([
+      'acid',
+      'bullet',
+      'emp',
+      'fire',
+      'laser',
+      'lightning',
+      'poison',
+      'timeslow',
+    ]);
+  });
+
+  it('drops weapons with pickup grace delay and keeps fallback pistol equipped', () => {
+    const sim = new GameSim({ seed: 7 });
+    sim.player.slots[0] = sim.makeWeaponSlot('prism_laser');
+    sim.player.slots[1] = sim.makeWeaponSlot('scattergun');
+    sim.player.activeSlot = 0;
+
+    const dropped = sim.dropActiveWeapon();
+    expect(dropped).toBe(true);
+    expect(sim.player.slots[0]).toBeNull();
+    expect(sim.player.activeSlot).toBe(1);
+
+    const crate = sim.pickups.find((p) => p.kind === 'weapon' && p.weaponId === 'prism_laser');
+    expect(crate).toBeDefined();
+    expect(crate!.pickupDelay).toBeGreaterThan(0.5);
+
+    // Drop the last remaining gun -> auto-equips fallback pulse_pistol
+    const droppedLast = sim.dropActiveWeapon();
+    expect(droppedLast).toBe(true);
+    expect(sim.getActiveSlot().weaponId).toBe('pulse_pistol');
+  });
+
+  it('arms dropped weapons as grenades when volatile_toss perk is owned', () => {
+    const sim = new GameSim({ seed: 13 });
+    sim.player.perks.volatile_toss = 1;
+    sim.player.slots[0] = sim.makeWeaponSlot('napalm_launcher');
+    sim.player.activeSlot = 0;
+
+    const enemy = sim.spawnEnemy('grunt', 'any', sim.player.x + 66, sim.player.y);
+    const startHp = enemy.hp;
+
+    sim.dropActiveWeapon();
+    const crate = sim.pickups.find((p) => p.volatileTimer !== undefined);
+    expect(crate).toBeDefined();
+
+    // Advance until grenade detonates
+    for (let i = 0; i < 90; i++) {
+      sim.step(FIXED_DT, emptyInput());
+    }
+    expect(enemy.hp).toBeLessThan(startHp);
+  });
+
+  it('pauses on level-up perk selection and applies chosen perk', () => {
+    const sim = new GameSim({ seed: 99 });
+    sim.grantXp(200);
+    sim.step(FIXED_DT, emptyInput());
+    expect(sim.phase).toBe('awaiting_perk');
+    expect(sim.player.perkChoices.length).toBe(4);
+
+    const pick = emptyInput();
+    pick.perkChoice = 0;
+    sim.step(FIXED_DT, pick);
+    expect(sim.phase).toBe('playing');
+    expect(Object.keys(sim.telemetry.perksPicked).length).toBe(1);
+  });
+
+  it('runs deterministically with identical seed and bot inputs', () => {
+    const run = (): { score: number; kills: number; x: number; y: number } => {
+      const sim = new GameSim({ seed: 2026 });
+      const bot = new BalanceBot(BOT_PROFILES.expert!, 2026);
+      for (let i = 0; i < 900; i++) {
+        sim.step(FIXED_DT, bot.decide(sim, FIXED_DT));
+      }
+      return {
+        score: sim.player.score,
+        kills: sim.player.kills,
+        x: sim.player.x,
+        y: sim.player.y,
+      };
+    };
+
+    expect(run()).toEqual(run());
+  });
+});

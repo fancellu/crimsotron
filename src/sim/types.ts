@@ -1,0 +1,405 @@
+export const WORLD_W = 1280;
+export const WORLD_H = 840;
+export const FIXED_DT = 1 / 60;
+export const MAX_SLOTS = 3;
+export const CAMPAIGN_LEVELS = 10;
+
+export type DamageType =
+  | 'bullet'
+  | 'fire'
+  | 'laser'
+  | 'acid'
+  | 'emp'
+  | 'timeslow'
+  | 'poison'
+  | 'lightning';
+
+export const ALL_DAMAGE_TYPES: readonly DamageType[] = [
+  'bullet',
+  'fire',
+  'laser',
+  'acid',
+  'emp',
+  'timeslow',
+  'poison',
+  'lightning',
+];
+
+export type EnemyTag = 'bio' | 'robot' | 'armored' | 'shielded' | 'boss';
+
+export type EnemyId =
+  | 'grunt'
+  | 'swarmer'
+  | 'hulk'
+  | 'electrode'
+  | 'spitter'
+  | 'brain'
+  | 'prog'
+  | 'enforcer'
+  | 'splitter'
+  | 'stalker'
+  | 'nest'
+  | 'boss_overseer'
+  | 'boss_omegatron';
+
+export type WeaponId =
+  | 'pulse_pistol'
+  | 'scattergun'
+  | 'rapid_smg'
+  | 'prism_laser'
+  | 'dragonbreath'
+  | 'venom_needler'
+  | 'acid_sprayer'
+  | 'arc_tesla'
+  | 'emp_disruptor'
+  | 'chrono_carbine'
+  | 'vulcan_minigun'
+  | 'helios_rail'
+  | 'napalm_launcher'
+  | 'stormcaster';
+
+export type PowerupId = 'medkit' | 'overdrive' | 'shield' | 'fire_bullets' | 'double_xp' | 'emp_nuke';
+
+export type SynergyId = 'toxic_blast' | 'electrolysis' | 'shatter_beam' | 'execution';
+
+export type PerkId =
+  | 'fast_loader'
+  | 'sharpshooter'
+  | 'pyromaniac'
+  | 'toxic_avenger'
+  | 'high_voltage'
+  | 'emp_overcharge'
+  | 'chrono_mastery'
+  | 'bloody_mess'
+  | 'swift_learner'
+  | 'dodger'
+  | 'regeneration'
+  | 'thick_skinned'
+  | 'vampiric'
+  | 'bonus_magnet'
+  | 'trigger_happy'
+  | 'extended_mags'
+  | 'ricochet'
+  | 'elemental_catalyst'
+  | 'volatile_toss'
+  | 'ion_nova'
+  | 'hot_swap'
+  | 'shepherd'
+  | 'piercing_core'
+  | 'glass_cannon';
+
+export interface InputFrame {
+  moveX: number;
+  moveY: number;
+  aimX: number;
+  aimY: number;
+  aimWorldX?: number;
+  aimWorldY?: number;
+  fire: boolean;
+  dash: boolean;
+  reload: boolean;
+  dropWeapon: boolean;
+  nextWeapon: boolean;
+  prevWeapon: boolean;
+  weaponSlot: number | null;
+  pickupInteract: boolean;
+  pause: boolean;
+  perkChoice: number | null;
+}
+
+export function emptyInput(): InputFrame {
+  return {
+    moveX: 0,
+    moveY: 0,
+    aimX: 1,
+    aimY: 0,
+    fire: false,
+    dash: false,
+    reload: false,
+    dropWeapon: false,
+    nextWeapon: false,
+    prevWeapon: false,
+    weaponSlot: null,
+    pickupInteract: false,
+    pause: false,
+    perkChoice: null,
+  };
+}
+
+export interface WeaponSlotState {
+  weaponId: WeaponId;
+  clip: number;
+  maxClip: number;
+  reloadTimer: number;
+  reloadDuration: number;
+  fireCooldown: number;
+  shotCounter: number;
+}
+
+export interface PlayerState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  aimAngle: number;
+  walkCycle: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  xp: number;
+  nextXp: number;
+  xpLevel: number;
+  score: number;
+  pendingPerks: number;
+  perkChoices: PerkId[];
+  perks: Partial<Record<PerkId, number>>;
+  slots: Array<WeaponSlotState | null>;
+  activeSlot: number;
+  dashTimer: number;
+  dashCooldown: number;
+  dashDirX: number;
+  dashDirY: number;
+  invulnTimer: number;
+  hitFlash: number;
+  hotSwapTimer: number;
+  overdriveTimer: number;
+  fireBulletsTimer: number;
+  doubleXpTimer: number;
+  shepherdTimer: number;
+  ionNovaCooldown: number;
+  regenAccum: number;
+  kills: number;
+  rescueCount: number;
+  rescueCombo: number;
+  rescueComboTimer: number;
+  nearbyWeaponPickupId: number | null;
+  weaponDropsUsed: number;
+}
+
+export interface EnemyState {
+  id: number;
+  type: EnemyId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  xp: number;
+  score: number;
+  tags: readonly EnemyTag[];
+  age: number;
+  animPhase: number;
+  hitFlash: number;
+  fireTimer: number;
+  specialTimer: number;
+  bossPhase: number;
+  telegraphTimer: number;
+  telegraphAngle: number;
+  dashVx: number;
+  dashVy: number;
+  dashTimer: number;
+  // Status effects
+  burnTimer: number;
+  burnDps: number;
+  acidTimer: number;
+  poisonTimer: number;
+  poisonStacks: number;
+  empStunTimer: number;
+  slowTimer: number;
+  // Attribution
+  lastDamageType: DamageType;
+  noSplit: boolean;
+}
+
+export interface ProjectileState {
+  id: number;
+  owner: 'player' | 'enemy';
+  weaponId?: WeaponId;
+  damageType: DamageType;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  pierce: number;
+  bounces: number;
+  knockback: number;
+  hitIds: number[];
+  color: string;
+  size: number;
+  explodeRadius?: number;
+  leaveHazard?: 'fire' | 'acid' | 'poison' | 'timeslow';
+  empPulse?: boolean;
+  isStormOrb?: boolean;
+  stormZapTimer?: number;
+  isCrit?: boolean;
+  enemySource?: EnemyId;
+}
+
+export interface HazardZone {
+  id: number;
+  kind: 'fire' | 'acid' | 'poison' | 'timeslow';
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  dps: number;
+  owner: 'player' | 'enemy';
+}
+
+export interface PickupState {
+  id: number;
+  kind: 'weapon' | 'powerup' | 'xp';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  bobPhase: number;
+  // Weapon pickup fields
+  weaponId?: WeaponId;
+  clip?: number;
+  pickupDelay: number;
+  volatileTimer?: number;
+  // Powerup fields
+  powerupId?: PowerupId;
+  // XP fields
+  xpValue?: number;
+}
+
+export interface SurvivorState {
+  id: number;
+  kind: 'human' | 'llama';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  animPhase: number;
+  panicTimer: number;
+}
+
+export interface LightningArc {
+  id: number;
+  points: Array<{ x: number; y: number }>;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface BeamVisual {
+  id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface ShockwaveVisual {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  strength: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export type GameMode = 'campaign' | 'endless';
+export type GamePhase =
+  | 'playing'
+  | 'awaiting_perk'
+  | 'level_clear'
+  | 'victory'
+  | 'game_over';
+
+export interface GameSimConfig {
+  seed: number;
+  mode?: GameMode;
+  perksDisabled?: boolean;
+  startLevel?: number;
+  pistolOnly?: boolean;
+}
+
+export interface SpawnEntry {
+  enemy: EnemyId;
+  count: number;
+  delay: number;
+  interval: number;
+  spawned: number;
+  timer: number;
+  edge?: 'any' | 'sides' | 'top' | 'corners';
+}
+
+export interface LevelStats {
+  level: number;
+  cleared: boolean;
+  duration: number;
+  endHpPct: number;
+  kills: number;
+  damageTaken: number;
+  killedBy: EnemyId | null;
+}
+
+export interface RunTelemetry {
+  seed: number;
+  mode: GameMode;
+  outcome: 'playing' | 'victory' | 'game_over';
+  maxLevel: number;
+  level1Cleared: boolean;
+  score: number;
+  kills: number;
+  rescues: number;
+  combos: number;
+  duration: number;
+  damageByType: Record<DamageType, number>;
+  killsByType: Record<DamageType, number>;
+  damageTakenByEnemy: Partial<Record<EnemyId, number>>;
+  weaponsPicked: Partial<Record<WeaponId, number>>;
+  weaponDrops: number;
+  perksPicked: Partial<Record<PerkId, number>>;
+  levels: LevelStats[];
+}
+
+export type SimEvent =
+  | { type: 'fire'; x: number; y: number; angle: number; weaponId: WeaponId; damageType: DamageType }
+  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId }
+  | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
+  | { type: 'combo'; x: number; y: number; synergy: SynergyId; label: string; color: string }
+  | { type: 'shockwave'; x: number; y: number; maxRadius: number; strength: number; color: string; emp?: boolean }
+  | { type: 'explosion'; x: number; y: number; radius: number; damageType: DamageType }
+  | { type: 'lightning'; points: Array<{ x: number; y: number }>; color: string }
+  | { type: 'beam'; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
+  | { type: 'pickup'; x: number; y: number; kind: 'weapon' | 'powerup' | 'xp'; label: string; color: string }
+  | { type: 'weapon_drop'; x: number; y: number; weaponId: WeaponId; volatile: boolean }
+  | { type: 'weapon_swap'; x: number; y: number; weaponId: WeaponId }
+  | { type: 'reload'; x: number; y: number; weaponId: WeaponId }
+  | { type: 'dash'; x: number; y: number; dx: number; dy: number }
+  | { type: 'rescue'; x: number; y: number; kind: 'human' | 'llama'; points: number; combo: number }
+  | { type: 'convert'; x: number; y: number }
+  | { type: 'player_hurt'; x: number; y: number; amount: number; shielded: boolean; source: EnemyId }
+  | { type: 'level_up'; level: number; x: number; y: number }
+  | { type: 'perk_pick'; perkId: PerkId }
+  | { type: 'wave_start'; level: number; name: string; isBoss: boolean }
+  | { type: 'level_clear'; level: number }
+  | { type: 'boss_spawn'; enemyType: EnemyId; name: string }
+  | { type: 'victory'; score: number }
+  | { type: 'game_over'; score: number; level: number };

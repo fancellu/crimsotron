@@ -1,0 +1,2498 @@
+import { DAMAGE_TYPE_DEFS, SYNERGY_DEFS, getTypeTagMultiplier } from './data/damageTypes';
+import { ENEMY_DEFS } from './data/enemies';
+import { getLevelDef, type LevelDef } from './data/levels';
+import { PERK_DEFS, rollPerkChoices } from './data/perks';
+import { WEAPON_DEFS, getUnlockedWeapons } from './data/weapons';
+import { createRng, type Rng } from './rng';
+import {
+  ALL_DAMAGE_TYPES,
+  CAMPAIGN_LEVELS,
+  MAX_SLOTS,
+  WORLD_H,
+  WORLD_W,
+  type BeamVisual,
+  type DamageType,
+  type EnemyId,
+  type EnemyState,
+  type GameMode,
+  type GamePhase,
+  type GameSimConfig,
+  type HazardZone,
+  type InputFrame,
+  type LevelStats,
+  type LightningArc,
+  type PerkId,
+  type PickupState,
+  type PlayerState,
+  type PowerupId,
+  type ProjectileState,
+  type RunTelemetry,
+  type ShockwaveVisual,
+  type SimEvent,
+  type SpawnEntry,
+  type SurvivorState,
+  type SynergyId,
+  type WeaponId,
+  type WeaponSlotState,
+} from './types';
+
+export const ARENA_MARGIN = 26;
+const MAX_ENEMIES = 120;
+const MAX_PROJECTILES = 360;
+const MAX_HAZARDS = 40;
+const MAX_PICKUPS = 90;
+const DROP_GRACE_SECONDS = 0.65;
+const LEVEL_CLEAR_DURATION = 2.4;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function distSq(ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return dx * dx + dy * dy;
+}
+
+function pointToSegDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq <= 0.0001) return distSq(px, py, ax, ay);
+  const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+  return distSq(px, py, ax + abx * t, ay + aby * t);
+}
+
+export class GameSim {
+  public readonly rng: Rng;
+  public readonly mode: GameMode;
+  public readonly perksDisabled: boolean;
+  public readonly pistolOnly: boolean;
+
+  public phase: GamePhase = 'playing';
+  public levelNumber: number;
+  public levelDef: LevelDef;
+  public time = 0;
+  public levelTime = 0;
+  public lastProgressTime = 0;
+  public levelClearTimer = 0;
+  public bossSupplyTimer = 0;
+  public timeSlowFactor = 0;
+  public paused = false;
+
+  public player: PlayerState;
+  public enemies: EnemyState[] = [];
+  public projectiles: ProjectileState[] = [];
+  public hazards: HazardZone[] = [];
+  public pickups: PickupState[] = [];
+  public survivors: SurvivorState[] = [];
+  public lightningArcs: LightningArc[] = [];
+  public beams: BeamVisual[] = [];
+  public shockwaves: ShockwaveVisual[] = [];
+  public spawns: SpawnEntry[] = [];
+
+  public telemetry: RunTelemetry;
+  private currentLevelStats: LevelStats;
+  private nextId = 1;
+  private events: SimEvent[] = [];
+  private vampiricKillCounter = 0;
+  private hasUsedDamageType: Partial<Record<DamageType, boolean>> = {};
+  private enemyBulletEraseRadiusScale = 1;
+
+  constructor(config: GameSimConfig) {
+    this.rng = createRng(config.seed);
+    this.mode = config.mode ?? 'campaign';
+    this.perksDisabled = config.perksDisabled ?? false;
+    this.pistolOnly = config.pistolOnly ?? false;
+    this.levelNumber = config.startLevel ?? 1;
+    this.levelDef = getLevelDef(this.levelNumber);
+
+    this.player = this.createInitialPlayer();
+    this.telemetry = this.createTelemetry(config.seed);
+    this.currentLevelStats = this.createLevelStats(this.levelNumber);
+
+    this.startLevel(this.levelNumber, true);
+  }
+
+  private createInitialPlayer(): PlayerState {
+    const startSlot = this.makeWeaponSlot('pulse_pistol');
+    return {
+      x: WORLD_W * 0.5,
+      y: WORLD_H * 0.5,
+      vx: 0,
+      vy: 0,
+      radius: 13,
+      aimAngle: 0,
+      walkCycle: 0,
+      hp: 100,
+      maxHp: 100,
+      shield: 0,
+      maxShield: 60,
+      xp: 0,
+      nextXp: 85,
+      xpLevel: 1,
+      score: 0,
+      pendingPerks: 0,
+      perkChoices: [],
+      perks: {},
+      slots: [startSlot, null, null],
+      activeSlot: 0,
+      dashTimer: 0,
+      dashCooldown: 0,
+      dashDirX: 1,
+      dashDirY: 0,
+      invulnTimer: 0.8,
+      hitFlash: 0,
+      hotSwapTimer: 0,
+      overdriveTimer: 0,
+      fireBulletsTimer: 0,
+      doubleXpTimer: 0,
+      shepherdTimer: 0,
+      ionNovaCooldown: 0,
+      regenAccum: 0,
+      kills: 0,
+      rescueCount: 0,
+      rescueCombo: 0,
+      rescueComboTimer: 0,
+      nearbyWeaponPickupId: null,
+      weaponDropsUsed: 0,
+    };
+  }
+
+  private createTelemetry(seed: number): RunTelemetry {
+    const damageByType = {} as Record<DamageType, number>;
+    const killsByType = {} as Record<DamageType, number>;
+    for (const dt of ALL_DAMAGE_TYPES) {
+      damageByType[dt] = 0;
+      killsByType[dt] = 0;
+    }
+    return {
+      seed,
+      mode: this.mode,
+      outcome: 'playing',
+      maxLevel: this.levelNumber,
+      level1Cleared: false,
+      score: 0,
+      kills: 0,
+      rescues: 0,
+      combos: 0,
+      duration: 0,
+      damageByType,
+      killsByType,
+      damageTakenByEnemy: {},
+      weaponsPicked: {},
+      weaponDrops: 0,
+      perksPicked: {},
+      levels: [],
+    };
+  }
+
+  private createLevelStats(level: number): LevelStats {
+    return {
+      level,
+      cleared: false,
+      duration: 0,
+      endHpPct: 1,
+      kills: 0,
+      damageTaken: 0,
+      killedBy: null,
+    };
+  }
+
+  public makeWeaponSlot(weaponId: WeaponId): WeaponSlotState {
+    const def = WEAPON_DEFS[weaponId];
+    const maxClip = this.computeMaxClip(def.clipSize);
+    return {
+      weaponId,
+      clip: maxClip,
+      maxClip,
+      reloadTimer: 0,
+      reloadDuration: this.computeReloadTime(def.reloadTime),
+      fireCooldown: 0,
+      shotCounter: 0,
+    };
+  }
+
+  private perkLevel(id: PerkId): number {
+    return this.player?.perks[id] ?? 0;
+  }
+
+  private computeMaxClip(baseClip: number): number {
+    const mult = 1 + this.perkLevel('extended_mags') * 0.35;
+    return Math.max(1, Math.round(baseClip * mult));
+  }
+
+  private computeReloadTime(baseReload: number): number {
+    const mult = Math.pow(0.76, this.perkLevel('fast_loader'));
+    return Math.max(0.22, baseReload * mult);
+  }
+
+  public getActiveSlot(): WeaponSlotState {
+    const p = this.player;
+    let slot = p.slots[p.activeSlot];
+    if (!slot) {
+      // Find first occupied slot
+      const found = p.slots.findIndex((s) => s !== null);
+      if (found >= 0) {
+        p.activeSlot = found;
+        slot = p.slots[found]!;
+      } else {
+        // Fallback so player can never be softlocked without a weapon
+        slot = this.makeWeaponSlot('pulse_pistol');
+        p.slots[0] = slot;
+        p.activeSlot = 0;
+      }
+    }
+    return slot;
+  }
+
+  public getActiveBoss(): EnemyState | null {
+    for (const e of this.enemies) {
+      if (e.tags.includes('boss')) return e;
+    }
+    return null;
+  }
+
+  private emit(ev: SimEvent): void {
+    this.events.push(ev);
+  }
+
+  private startLevel(levelNum: number, initial = false): void {
+    this.levelNumber = levelNum;
+    this.levelDef = getLevelDef(levelNum);
+    this.levelTime = 0;
+    this.lastProgressTime = 0;
+    this.bossSupplyTimer = this.levelDef.bossSupplyInterval ?? 10;
+    this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, levelNum);
+    this.currentLevelStats = this.createLevelStats(levelNum);
+
+    if (!initial) {
+      // Small breather heal on advancing sectors
+      const heal = Math.round(this.player.maxHp * 0.22);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.0);
+    }
+
+    // Clear residual enemy bullets & enemy hazards, keep player pickups briefly
+    this.projectiles = this.projectiles.filter((pr) => pr.owner === 'player');
+    this.hazards = [];
+    this.enemies = [];
+    this.survivors = [];
+
+    // Populate spawn queue
+    this.spawns = this.levelDef.groups.map((g) => ({
+      enemy: g.enemy,
+      count: g.count,
+      delay: g.delay,
+      interval: g.interval,
+      spawned: 0,
+      timer: g.delay,
+      edge: g.edge,
+    }));
+
+    // Spawn rescuable humans & cyber-llamas safely away from walls
+    for (let i = 0; i < this.levelDef.survivors; i++) {
+      this.spawnSurvivor('human');
+    }
+    for (let i = 0; i < this.levelDef.llamas; i++) {
+      this.spawnSurvivor('llama');
+    }
+
+    // Spawn guaranteed intro weapon drop (unless pistolOnly)
+    if (this.levelDef.starterWeaponDrop && !this.pistolOnly) {
+      const angle = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(110, 175);
+      const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+      const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+      this.spawnWeaponPickup(this.levelDef.starterWeaponDrop, wx, wy, 0);
+    }
+
+    if (this.levelDef.spawnMedkit) {
+      const angle = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(140, 220);
+      const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+      const my = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+      this.spawnPowerup('medkit', mx, my);
+    }
+
+    this.phase = 'playing';
+    this.emit({
+      type: 'wave_start',
+      level: levelNum,
+      name: this.levelDef.name,
+      isBoss: this.levelDef.isBoss,
+    });
+  }
+
+  public continueEndless(): void {
+    if (this.phase === 'victory') {
+      this.startLevel(this.levelNumber + 1);
+    }
+  }
+
+  public step(dt: number, input: InputFrame): SimEvent[] {
+    this.events = [];
+    if (this.phase === 'game_over' || this.phase === 'victory') {
+      return this.events;
+    }
+
+    // Update decaying visual effects even during brief transitions
+    this.updateVisuals(dt);
+
+    // Handle perk picking screen
+    if (this.phase === 'awaiting_perk') {
+      if (
+        input.perkChoice !== null &&
+        input.perkChoice >= 0 &&
+        input.perkChoice < this.player.perkChoices.length
+      ) {
+        this.applyPerkChoice(input.perkChoice);
+      }
+      return this.events;
+    }
+
+    // Handle level clear celebration breather
+    if (this.phase === 'level_clear') {
+      this.levelClearTimer -= dt;
+      this.updatePlayerMovement(dt * 0.65, input);
+      this.updatePickups(dt);
+      if (this.levelClearTimer <= 0) {
+        if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
+          this.phase = 'victory';
+          this.telemetry.outcome = 'victory';
+          this.telemetry.score = this.player.score;
+          this.emit({ type: 'victory', score: this.player.score });
+        } else {
+          this.startLevel(this.levelNumber + 1);
+        }
+      }
+      return this.events;
+    }
+
+    this.time += dt;
+    this.levelTime += dt;
+    this.telemetry.duration += dt;
+    this.currentLevelStats.duration += dt;
+
+    // Update player timers & regen
+    this.updatePlayerTimers(dt);
+
+    // Movement + dash
+    this.updatePlayerMovement(dt, input);
+
+    // Weapon slots, drop, swap, reload, fire
+    this.updatePlayerWeapons(dt, input);
+
+    // Spawners
+    this.updateSpawners(dt);
+
+    // Compute ambient time-slow intensity (for GLSL shader & audio)
+    this.timeSlowFactor = this.computeTimeSlowFactor();
+
+    // Update entities
+    this.updateSurvivors(dt);
+    this.updateHazards(dt);
+    this.updateProjectiles(dt);
+    this.updateEnemies(dt);
+    this.updatePickups(dt);
+
+    // Boss supply drops so fights stay dynamic and stocked
+    if (this.levelDef.isBoss && this.getActiveBoss()) {
+      this.bossSupplyTimer -= dt;
+      if (this.bossSupplyTimer <= 0) {
+        this.bossSupplyTimer = this.levelDef.bossSupplyInterval ?? 10;
+        const sx = this.rng.range(160, WORLD_W - 160);
+        const sy = this.rng.range(140, WORLD_H - 140);
+        if (this.player.hp < this.player.maxHp * 0.72) {
+          this.spawnPowerup('medkit', sx, sy);
+        } else if (!this.pistolOnly && this.rng.chance(0.55)) {
+          const w = this.rollWeaponDrop();
+          this.spawnWeaponPickup(w, sx, sy, 0);
+        } else {
+          this.spawnPowerup(this.rollPowerup(), sx, sy);
+        }
+      }
+    }
+
+    // Check if level cleared (stationary electrode mines auto-detonate once all real threats fall)
+    if (
+      this.phase === 'playing' &&
+      this.allSpawnsDone() &&
+      this.enemies.every((e) => e.type === 'electrode')
+    ) {
+      for (const mine of [...this.enemies]) {
+        this.spawnShockwave(mine.x, mine.y, 70, 0.02, '#ffde59', false);
+        this.emit({ type: 'explosion', x: mine.x, y: mine.y, radius: 70, damageType: 'fire' });
+      }
+      this.enemies = [];
+      this.finishLevel();
+    }
+
+    // Open perk prompt cleanly once alive and queued
+    if (
+      this.phase === 'playing' &&
+      !this.perksDisabled &&
+      this.player.pendingPerks > 0
+    ) {
+      this.player.perkChoices = rollPerkChoices(this.player, this.rng, 4);
+      if (this.player.perkChoices.length > 0) {
+        this.phase = 'awaiting_perk';
+      } else {
+        this.player.pendingPerks = 0;
+      }
+    }
+
+    this.telemetry.score = this.player.score;
+    return this.events;
+  }
+
+  private allSpawnsDone(): boolean {
+    for (const s of this.spawns) {
+      if (s.spawned < s.count) return false;
+    }
+    return true;
+  }
+
+  private finishLevel(): void {
+    this.currentLevelStats.cleared = true;
+    this.currentLevelStats.endHpPct = clamp(this.player.hp / Math.max(1, this.player.maxHp), 0, 1);
+    this.telemetry.levels.push({ ...this.currentLevelStats });
+    if (this.levelNumber === 1) {
+      this.telemetry.level1Cleared = true;
+    }
+
+    // Clear enemy shots on wave clear for satisfying finish
+    this.projectiles = this.projectiles.filter((pr) => pr.owner === 'player');
+    this.emit({ type: 'level_clear', level: this.levelNumber });
+
+    if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
+      this.phase = 'victory';
+      this.telemetry.outcome = 'victory';
+      this.telemetry.score = this.player.score;
+      this.emit({ type: 'victory', score: this.player.score });
+    } else {
+      this.phase = 'level_clear';
+      this.levelClearTimer = LEVEL_CLEAR_DURATION;
+      // Reward supply drop on level clear
+      if (!this.pistolOnly && this.levelNumber < CAMPAIGN_LEVELS) {
+        const nextUnlock = getUnlockedWeapons(this.levelNumber + 1).filter(
+          (w) => w.unlockLevel === this.levelNumber + 1
+        );
+        const dropId =
+          nextUnlock.length > 0 ? this.rng.pick(nextUnlock).id : this.rollWeaponDrop();
+        const wx = clamp(this.player.x + this.rng.range(-90, 90), 90, WORLD_W - 90);
+        const wy = clamp(this.player.y + this.rng.range(-70, 70), 90, WORLD_H - 90);
+        this.spawnWeaponPickup(dropId, wx, wy, 0);
+      }
+    }
+  }
+
+  private updateVisuals(dt: number): void {
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      this.lightningArcs[i]!.life -= dt;
+      if (this.lightningArcs[i]!.life <= 0) this.lightningArcs.splice(i, 1);
+    }
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      this.beams[i]!.life -= dt;
+      if (this.beams[i]!.life <= 0) this.beams.splice(i, 1);
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i]!;
+      sw.life -= dt;
+      const t = 1 - clamp(sw.life / sw.maxLife, 0, 1);
+      sw.radius = sw.maxRadius * (1 - Math.pow(1 - t, 3));
+      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    }
+  }
+
+  private computeTimeSlowFactor(): number {
+    let f = 0;
+    const p = this.player;
+    for (const h of this.hazards) {
+      if (h.kind === 'timeslow') {
+        const d = Math.hypot(p.x - h.x, p.y - h.y);
+        if (d < h.radius * 1.3) f = Math.max(f, 0.85);
+        else f = Math.max(f, 0.35);
+      }
+    }
+    if (f < 0.25) {
+      let slowedCount = 0;
+      for (const e of this.enemies) {
+        if (e.slowTimer > 0) slowedCount++;
+      }
+      if (slowedCount > 0) f = Math.max(f, Math.min(0.45, 0.14 * slowedCount));
+    }
+    return clamp(f, 0, 1);
+  }
+
+  private updatePlayerTimers(dt: number): void {
+    const p = this.player;
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+    if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+    if (p.hotSwapTimer > 0) p.hotSwapTimer = Math.max(0, p.hotSwapTimer - dt);
+    if (p.overdriveTimer > 0) p.overdriveTimer = Math.max(0, p.overdriveTimer - dt);
+    if (p.fireBulletsTimer > 0) p.fireBulletsTimer = Math.max(0, p.fireBulletsTimer - dt);
+    if (p.doubleXpTimer > 0) p.doubleXpTimer = Math.max(0, p.doubleXpTimer - dt);
+    if (p.shepherdTimer > 0) p.shepherdTimer = Math.max(0, p.shepherdTimer - dt);
+    if (p.ionNovaCooldown > 0) p.ionNovaCooldown = Math.max(0, p.ionNovaCooldown - dt);
+    if (p.rescueComboTimer > 0) {
+      p.rescueComboTimer = Math.max(0, p.rescueComboTimer - dt);
+      if (p.rescueComboTimer === 0) p.rescueCombo = 0;
+    }
+
+    const regen = this.perkLevel('regeneration');
+    if (regen > 0 && p.hp > 0 && p.hp < p.maxHp) {
+      p.regenAccum += regen * 2.2 * dt;
+      if (p.regenAccum >= 1) {
+        const add = Math.floor(p.regenAccum);
+        p.regenAccum -= add;
+        p.hp = Math.min(p.maxHp, p.hp + add);
+      }
+    }
+  }
+
+  private updatePlayerMovement(dt: number, input: InputFrame): void {
+    const p = this.player;
+
+    // Normalize movement vector (fixes diagonal speed exploit; exact 45° for W+D)
+    let mx = input.moveX;
+    let my = input.moveY;
+    const mag = Math.hypot(mx, my);
+    if (mag > 1) {
+      mx /= mag;
+      my /= mag;
+    }
+
+    // Update aim angle
+    if (input.aimWorldX !== undefined && input.aimWorldY !== undefined) {
+      const dx = input.aimWorldX - p.x;
+      const dy = input.aimWorldY - p.y;
+      if (dx * dx + dy * dy > 4) {
+        p.aimAngle = Math.atan2(dy, dx);
+      }
+    } else if (Math.hypot(input.aimX, input.aimY) > 0.1) {
+      p.aimAngle = Math.atan2(input.aimY, input.aimX);
+    }
+
+    // Trigger Phase Dash
+    if (input.dash && p.dashCooldown <= 0 && p.dashTimer <= 0) {
+      const dx = mag > 0.1 ? mx : Math.cos(p.aimAngle);
+      const dy = mag > 0.1 ? my : Math.sin(p.aimAngle);
+      const dLen = Math.hypot(dx, dy) || 1;
+      p.dashDirX = dx / dLen;
+      p.dashDirY = dy / dLen;
+      p.dashTimer = 0.17;
+      const cdMult = Math.pow(0.75, this.perkLevel('dodger'));
+      p.dashCooldown = 1.1 * cdMult;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.24);
+      this.emit({ type: 'dash', x: p.x, y: p.y, dx: p.dashDirX, dy: p.dashDirY });
+
+      if (this.perkLevel('chrono_mastery') > 0) {
+        this.spawnHazard('timeslow', p.x, p.y, 92 + this.perkLevel('chrono_mastery') * 24, 3.2, 0, 'player');
+      }
+    }
+
+    const baseSpeed = 248;
+    const speedMult =
+      (1 + this.perkLevel('dodger') * 0.12) *
+      (p.overdriveTimer > 0 ? 1.28 : 1) *
+      (p.shepherdTimer > 0 ? 1.2 : 1);
+    const maxSpeed = baseSpeed * speedMult;
+
+    if (p.dashTimer > 0) {
+      p.dashTimer = Math.max(0, p.dashTimer - dt);
+      p.vx = p.dashDirX * 660;
+      p.vy = p.dashDirY * 660;
+    } else {
+      const targetVx = mx * maxSpeed;
+      const targetVy = my * maxSpeed;
+      const accel = mag > 0.05 ? 16 : 14;
+      const blend = clamp(accel * dt, 0, 1);
+      p.vx += (targetVx - p.vx) * blend;
+      p.vy += (targetVy - p.vy) * blend;
+    }
+
+    p.x = clamp(p.x + p.vx * dt, ARENA_MARGIN + p.radius, WORLD_W - ARENA_MARGIN - p.radius);
+    p.y = clamp(p.y + p.vy * dt, ARENA_MARGIN + p.radius, WORLD_H - ARENA_MARGIN - p.radius);
+
+    const speed = Math.hypot(p.vx, p.vy);
+    if (speed > 20) {
+      p.walkCycle += dt * (speed / 24);
+    }
+  }
+
+  private updatePlayerWeapons(dt: number, input: InputFrame): void {
+    const p = this.player;
+
+    // Weapon slot selection
+    const prevSlotIdx = p.activeSlot;
+    if (input.weaponSlot !== null && input.weaponSlot >= 0 && input.weaponSlot < MAX_SLOTS) {
+      if (p.slots[input.weaponSlot]) {
+        p.activeSlot = input.weaponSlot;
+      }
+    } else if (input.nextWeapon) {
+      this.cycleWeapon(1);
+    } else if (input.prevWeapon) {
+      this.cycleWeapon(-1);
+    }
+
+    if (p.activeSlot !== prevSlotIdx && this.perkLevel('hot_swap') > 0) {
+      p.hotSwapTimer = 1.6 + this.perkLevel('hot_swap') * 0.6;
+    }
+
+    // Drop weapon
+    if (input.dropWeapon) {
+      this.dropActiveWeapon();
+    }
+
+    // Swap crate nearby
+    if (input.pickupInteract && p.nearbyWeaponPickupId !== null) {
+      const idx = this.pickups.findIndex((pk) => pk.id === p.nearbyWeaponPickupId);
+      if (idx >= 0) {
+        const pk = this.pickups[idx]!;
+        if (pk.kind === 'weapon' && pk.weaponId) {
+          this.swapActiveWeaponWithPickup(idx);
+        }
+      }
+    }
+
+    // Update all weapon slot timers (and passive hot-swap reload for holstered guns)
+    const hotSwap = this.perkLevel('hot_swap');
+    for (let i = 0; i < MAX_SLOTS; i++) {
+      const slot = p.slots[i];
+      if (!slot) continue;
+      if (slot.fireCooldown > 0) {
+        slot.fireCooldown = Math.max(0, slot.fireCooldown - dt);
+      }
+      if (slot.reloadTimer > 0 && (i === p.activeSlot || hotSwap > 0)) {
+        const rate = i === p.activeSlot ? 1 : 0.75 + hotSwap * 0.25;
+        slot.reloadTimer -= dt * rate;
+        if (slot.reloadTimer <= 0) {
+          slot.reloadTimer = 0;
+          slot.clip = slot.maxClip;
+        }
+      }
+    }
+
+    const active = this.getActiveSlot();
+
+    // Manual reload
+    if (input.reload && active.reloadTimer <= 0 && active.clip < active.maxClip) {
+      this.startReload(active);
+    }
+
+    // Fire active weapon
+    if (input.fire && active.reloadTimer <= 0 && active.fireCooldown <= 0) {
+      this.fireWeapon(active);
+    }
+  }
+
+  private cycleWeapon(dir: 1 | -1): void {
+    const p = this.player;
+    for (let step = 1; step <= MAX_SLOTS; step++) {
+      const idx = (p.activeSlot + dir * step + MAX_SLOTS) % MAX_SLOTS;
+      if (p.slots[idx]) {
+        p.activeSlot = idx;
+        return;
+      }
+    }
+  }
+
+  public dropActiveWeapon(): boolean {
+    const p = this.player;
+    const slot = p.slots[p.activeSlot];
+    if (!slot) return false;
+
+    const occupiedCount = p.slots.filter((s) => s !== null).length;
+    const isVolatile = this.perkLevel('volatile_toss') > 0;
+
+    // Prevent dropping the lone fallback pulse_pistol unless volatile_toss is owned
+    if (occupiedCount === 1 && slot.weaponId === 'pulse_pistol' && !isVolatile) {
+      return false;
+    }
+
+    const dropDist = 66;
+    const dx = Math.cos(p.aimAngle);
+    const dy = Math.sin(p.aimAngle);
+    const tx = clamp(p.x + dx * dropDist, 48, WORLD_W - 48);
+    const ty = clamp(p.y + dy * dropDist, 48, WORLD_H - 48);
+
+    const droppedId = slot.weaponId;
+    const droppedClip = slot.clip;
+    p.slots[p.activeSlot] = null;
+    p.weaponDropsUsed++;
+    this.telemetry.weaponDrops++;
+
+    // Pick next available weapon or fallback pulse_pistol
+    const remaining = p.slots.findIndex((s) => s !== null);
+    if (remaining >= 0) {
+      p.activeSlot = remaining;
+    } else {
+      p.slots[0] = this.makeWeaponSlot('pulse_pistol');
+      p.activeSlot = 0;
+    }
+
+    const pk = this.spawnWeaponPickup(droppedId, p.x + dx * 24, p.y + dy * 24, DROP_GRACE_SECONDS);
+    pk.clip = droppedClip;
+    pk.vx = (tx - pk.x) * 4.2;
+    pk.vy = (ty - pk.y) * 4.2;
+    if (isVolatile) {
+      pk.volatileTimer = 1.05;
+      pk.pickupDelay = 1.5; // don't accidentally grab your live grenade
+    }
+
+    this.emit({ type: 'weapon_drop', x: pk.x, y: pk.y, weaponId: droppedId, volatile: isVolatile });
+    return true;
+  }
+
+  private swapActiveWeaponWithPickup(pickupIndex: number): void {
+    const p = this.player;
+    const pk = this.pickups[pickupIndex]!;
+    if (!pk.weaponId) return;
+
+    const oldSlot = p.slots[p.activeSlot];
+    const incomingId = pk.weaponId;
+    const incomingClip = pk.clip;
+    this.pickups.splice(pickupIndex, 1);
+
+    const newSlot = this.makeWeaponSlot(incomingId);
+    if (incomingClip !== undefined && incomingClip > 0) {
+      newSlot.clip = Math.min(newSlot.maxClip, incomingClip);
+    }
+    p.slots[p.activeSlot] = newSlot;
+    p.nearbyWeaponPickupId = null;
+
+    if (this.perkLevel('hot_swap') > 0) {
+      p.hotSwapTimer = 1.6 + this.perkLevel('hot_swap') * 0.6;
+    }
+
+    if (oldSlot) {
+      const dx = -Math.cos(p.aimAngle);
+      const dy = -Math.sin(p.aimAngle);
+      const dropped = this.spawnWeaponPickup(
+        oldSlot.weaponId,
+        clamp(p.x + dx * 30, 48, WORLD_W - 48),
+        clamp(p.y + dy * 30, 48, WORLD_H - 48),
+        DROP_GRACE_SECONDS
+      );
+      dropped.clip = oldSlot.clip;
+    }
+
+    this.telemetry.weaponsPicked[incomingId] = (this.telemetry.weaponsPicked[incomingId] ?? 0) + 1;
+    this.emit({ type: 'weapon_swap', x: p.x, y: p.y, weaponId: incomingId });
+    this.emit({
+      type: 'pickup',
+      x: p.x,
+      y: p.y,
+      kind: 'weapon',
+      label: WEAPON_DEFS[incomingId].shortName,
+      color: WEAPON_DEFS[incomingId].color,
+    });
+  }
+
+  private startReload(slot: WeaponSlotState): void {
+    const def = WEAPON_DEFS[slot.weaponId];
+    slot.reloadDuration = this.computeReloadTime(def.reloadTime);
+    slot.reloadTimer = slot.reloadDuration;
+    this.emit({ type: 'reload', x: this.player.x, y: this.player.y, weaponId: slot.weaponId });
+  }
+
+  private getGlobalDamageMult(): number {
+    return (
+      (1 + this.perkLevel('bloody_mess') * 0.18) *
+      (1 + this.perkLevel('glass_cannon') * 0.4) *
+      (this.player.overdriveTimer > 0 ? 1.25 : 1) *
+      (this.player.shepherdTimer > 0 ? 1.18 : 1)
+    );
+  }
+
+  private fireWeapon(slot: WeaponSlotState): void {
+    const p = this.player;
+    const def = WEAPON_DEFS[slot.weaponId];
+    const effectiveType: DamageType = p.fireBulletsTimer > 0 ? 'fire' : def.damageType;
+
+    const rofMult =
+      (1 + this.perkLevel('trigger_happy') * 0.22) *
+      (p.overdriveTimer > 0 ? 1.38 : 1) *
+      (p.hotSwapTimer > 0 ? 1.25 : 1);
+    slot.fireCooldown = 1 / (def.fireRate * rofMult);
+    slot.clip--;
+    slot.shotCounter++;
+
+    const muzzleX = p.x + Math.cos(p.aimAngle) * (p.radius + 9);
+    const muzzleY = p.y + Math.sin(p.aimAngle) * (p.radius + 9);
+    const baseDamage = def.damage * this.getGlobalDamageMult();
+    const extraPierce = this.perkLevel('piercing_core');
+    const extraBounce = this.perkLevel('ricochet');
+
+    this.emit({
+      type: 'fire',
+      x: muzzleX,
+      y: muzzleY,
+      angle: p.aimAngle,
+      weaponId: def.id,
+      damageType: effectiveType,
+    });
+
+    if (def.special === 'chain_lightning') {
+      this.fireChainLightning(muzzleX, muzzleY, p.aimAngle, baseDamage, 4 + this.perkLevel('high_voltage') * 2);
+    } else if (def.special === 'rail_beam') {
+      this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, def.color, def.knockback);
+    } else {
+      for (let i = 0; i < def.pellets; i++) {
+        const angle = p.aimAngle + this.rng.range(-def.spread, def.spread);
+        const speed = def.projectileSpeed * this.rng.range(0.94, 1.06);
+        const isChronoBubbleShot = def.special === 'chrono_bubble' && slot.shotCounter % 4 === 0 && i === 0;
+
+        this.spawnProjectile({
+          owner: 'player',
+          weaponId: def.id,
+          damageType: effectiveType,
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          radius: def.size,
+          damage: baseDamage,
+          life: def.projectileLife,
+          maxLife: def.projectileLife,
+          pierce: def.pierce + (def.damageType === 'bullet' || def.damageType === 'laser' ? extraPierce : 0),
+          bounces: extraBounce,
+          knockback: def.knockback,
+          hitIds: [],
+          color: p.fireBulletsTimer > 0 ? '#ff6a1a' : def.color,
+          size: def.size,
+          explodeRadius:
+            def.special === 'napalm'
+              ? 88 + this.perkLevel('pyromaniac') * 18
+              : def.special === 'emp_orb'
+                ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.4)
+                : undefined,
+          leaveHazard:
+            def.special === 'acid_puddle'
+              ? 'acid'
+              : def.special === 'napalm'
+                ? 'fire'
+                : isChronoBubbleShot
+                  ? 'timeslow'
+                  : undefined,
+          empPulse: def.special === 'emp_orb',
+          isStormOrb: def.special === 'storm_orb',
+          stormZapTimer: def.special === 'storm_orb' ? 0.14 : undefined,
+        });
+      }
+    }
+
+    if (slot.clip <= 0) {
+      this.startReload(slot);
+    }
+  }
+
+  private fireRailBeam(
+    mx: number,
+    my: number,
+    angle: number,
+    damage: number,
+    color: string,
+    knockback: number
+  ): void {
+    const length = 1100;
+    const ex = mx + Math.cos(angle) * length;
+    const ey = my + Math.sin(angle) * length;
+
+    this.beams.push({
+      id: this.nextId++,
+      x1: mx,
+      y1: my,
+      x2: ex,
+      y2: ey,
+      color,
+      width: 8,
+      life: 0.22,
+      maxLife: 0.22,
+    });
+    this.emit({ type: 'beam', x1: mx, y1: my, x2: ex, y2: ey, color, width: 8 });
+
+    // Hit all enemies along the line (snapshot so kills/splits never invalidate index)
+    for (const e of [...this.enemies]) {
+      if (e.hp <= 0) continue;
+      const d2 = pointToSegDistSq(e.x, e.y, mx, my, ex, ey);
+      const hitR = e.radius + 14;
+      if (d2 <= hitR * hitR) {
+        this.damageEnemy(e, damage, 'laser', Math.cos(angle) * knockback, Math.sin(angle) * knockback);
+      }
+    }
+  }
+
+  private fireChainLightning(
+    mx: number,
+    my: number,
+    angle: number,
+    damage: number,
+    maxJumps: number
+  ): void {
+    const range = 340;
+    const jumpRange = 200;
+    const hit = new Set<number>();
+
+    // Find best initial target roughly toward aim cone, fallback nearest in range
+    let currentTarget: EnemyState | null = null;
+    let bestScore = Infinity;
+    const ax = Math.cos(angle);
+    const ay = Math.sin(angle);
+    for (const e of this.enemies) {
+      const dx = e.x - mx;
+      const dy = e.y - my;
+      const d = Math.hypot(dx, dy);
+      if (d > range) continue;
+      const dot = (dx * ax + dy * ay) / Math.max(1, d);
+      const penalty = dot > 0.3 ? 1 - dot * 0.55 : 2.2;
+      const score = d * penalty;
+      if (score < bestScore) {
+        bestScore = score;
+        currentTarget = e;
+      }
+    }
+
+    const color = DAMAGE_TYPE_DEFS.lightning.color;
+    if (!currentTarget) {
+      // Visual fizzle arc
+      const ex = mx + ax * 150;
+      const ey = my + ay * 150;
+      const pts = this.buildArcPoints(mx, my, ex, ey, 5);
+      this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.14, maxLife: 0.14 });
+      this.emit({ type: 'lightning', points: pts, color });
+      return;
+    }
+
+    const bonusMult = 1 + this.perkLevel('high_voltage') * 0.3;
+    let cx = mx;
+    let cy = my;
+    let dmg = damage * bonusMult;
+    let jumpsRemaining = maxJumps;
+
+    while (currentTarget && jumpsRemaining > 0) {
+      hit.add(currentTarget.id);
+      const pts = this.buildArcPoints(cx, cy, currentTarget.x, currentTarget.y, 5);
+      this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.18, maxLife: 0.18 });
+      this.emit({ type: 'lightning', points: pts, color });
+
+      // Electrolysis combo grants +1 extra jump!
+      const hadAcid = currentTarget.acidTimer > 0;
+      if (hadAcid) jumpsRemaining++;
+
+      const nextCx = currentTarget.x;
+      const nextCy = currentTarget.y;
+      this.damageEnemy(currentTarget, dmg, 'lightning', 0, 0);
+
+      cx = nextCx;
+      cy = nextCy;
+      dmg *= 0.88;
+      jumpsRemaining--;
+
+      let nextTarget: EnemyState | null = null;
+      let nextBest = jumpRange * jumpRange;
+      for (const e of this.enemies) {
+        if (hit.has(e.id) || e.hp <= 0) continue;
+        const d2 = distSq(cx, cy, e.x, e.y);
+        if (d2 < nextBest) {
+          nextBest = d2;
+          nextTarget = e;
+        }
+      }
+      currentTarget = nextTarget;
+    }
+  }
+
+  private buildArcPoints(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    segments: number
+  ): Array<{ x: number; y: number }> {
+    const pts: Array<{ x: number; y: number }> = [{ x: x1, y: y1 }];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    for (let i = 1; i < segments; i++) {
+      const t = i / segments;
+      const jitter = this.rng.range(-16, 16);
+      pts.push({ x: x1 + dx * t + nx * jitter, y: y1 + dy * t + ny * jitter });
+    }
+    pts.push({ x: x2, y: y2 });
+    return pts;
+  }
+
+  private spawnProjectile(spec: Omit<ProjectileState, 'id'>): ProjectileState | null {
+    if (this.projectiles.length >= MAX_PROJECTILES) {
+      // Drop oldest enemy bullet if needed, never block player shots silently if possible
+      const idx = this.projectiles.findIndex((p) => p.owner === 'enemy');
+      if (idx >= 0) this.projectiles.splice(idx, 1);
+      else return null;
+    }
+    const pr: ProjectileState = { ...spec, id: this.nextId++ };
+    this.projectiles.push(pr);
+    return pr;
+  }
+
+  private spawnHazard(
+    kind: HazardZone['kind'],
+    x: number,
+    y: number,
+    radius: number,
+    life: number,
+    dps: number,
+    owner: 'player' | 'enemy'
+  ): void {
+    if (this.hazards.length >= MAX_HAZARDS) {
+      this.hazards.shift();
+    }
+    this.hazards.push({
+      id: this.nextId++,
+      kind,
+      x: clamp(x, 20, WORLD_W - 20),
+      y: clamp(y, 20, WORLD_H - 20),
+      radius,
+      life,
+      maxLife: life,
+      tickTimer: 0.1,
+      dps,
+      owner,
+    });
+  }
+
+  private spawnShockwave(
+    x: number,
+    y: number,
+    maxRadius: number,
+    strength: number,
+    color: string,
+    emp = false
+  ): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 4,
+      maxRadius,
+      strength,
+      color,
+      life: emp ? 0.45 : 0.34,
+      maxLife: emp ? 0.45 : 0.34,
+    });
+    this.emit({ type: 'shockwave', x, y, maxRadius, strength, color, emp });
+
+    if (emp) {
+      const clearR = maxRadius * this.enemyBulletEraseRadiusScale;
+      const clearR2 = clearR * clearR;
+      this.projectiles = this.projectiles.filter((pr) => {
+        if (pr.owner !== 'enemy') return true;
+        return distSq(x, y, pr.x, pr.y) > clearR2;
+      });
+    }
+  }
+
+  private updateSpawners(dt: number): void {
+    for (const s of this.spawns) {
+      if (s.spawned >= s.count) continue;
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        if (this.enemies.length < MAX_ENEMIES) {
+          this.spawnEnemy(s.enemy, s.edge ?? 'any');
+          s.spawned++;
+          s.timer = s.interval;
+          this.lastProgressTime = this.levelTime;
+        } else {
+          s.timer = 0.25;
+        }
+      }
+    }
+  }
+
+  private pickSpawnPosition(edge: 'any' | 'sides' | 'top' | 'corners', minPlayerDist = 220): { x: number; y: number } {
+    const pad = 42;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      let x = pad;
+      let y = pad;
+      if (edge === 'top') {
+        x = this.rng.range(pad + 40, WORLD_W - pad - 40);
+        y = pad;
+      } else if (edge === 'sides') {
+        x = this.rng.chance(0.5) ? pad : WORLD_W - pad;
+        y = this.rng.range(pad + 40, WORLD_H - pad - 40);
+      } else if (edge === 'corners') {
+        x = this.rng.chance(0.5) ? pad + 20 : WORLD_W - pad - 20;
+        y = this.rng.chance(0.5) ? pad + 20 : WORLD_H - pad - 20;
+      } else {
+        const side = this.rng.int(0, 3);
+        if (side === 0) {
+          x = this.rng.range(pad, WORLD_W - pad);
+          y = pad;
+        } else if (side === 1) {
+          x = this.rng.range(pad, WORLD_W - pad);
+          y = WORLD_H - pad;
+        } else if (side === 2) {
+          x = pad;
+          y = this.rng.range(pad, WORLD_H - pad);
+        } else {
+          x = WORLD_W - pad;
+          y = this.rng.range(pad, WORLD_H - pad);
+        }
+      }
+      if (distSq(x, y, this.player.x, this.player.y) >= minPlayerDist * minPlayerDist) {
+        return { x, y };
+      }
+    }
+    return { x: WORLD_W - pad, y: pad };
+  }
+
+  public spawnEnemy(type: EnemyId, edge: 'any' | 'sides' | 'top' | 'corners' = 'any', customX?: number, customY?: number): EnemyState {
+    const def = ENEMY_DEFS[type];
+    let x = customX;
+    let y = customY;
+    if (x === undefined || y === undefined) {
+      if (type === 'electrode' || type === 'nest') {
+        // Place safely inside arena away from player
+        for (let i = 0; i < 12; i++) {
+          x = this.rng.range(100, WORLD_W - 100);
+          y = this.rng.range(100, WORLD_H - 100);
+          if (distSq(x, y, this.player.x, this.player.y) > 190 * 190) break;
+        }
+        x = x ?? WORLD_W * 0.25;
+        y = y ?? WORLD_H * 0.25;
+      } else {
+        const pos = this.pickSpawnPosition(edge);
+        x = pos.x;
+        y = pos.y;
+      }
+    }
+
+    const hp = Math.round(def.hp * this.levelDef.hpScale);
+    const speed = def.speed * this.levelDef.speedScale;
+    const e: EnemyState = {
+      id: this.nextId++,
+      type,
+      x: clamp(x, 30, WORLD_W - 30),
+      y: clamp(y, 30, WORLD_H - 30),
+      vx: 0,
+      vy: 0,
+      radius: def.radius,
+      hp,
+      maxHp: hp,
+      speed,
+      damage: def.damage,
+      xp: def.xp,
+      score: def.score,
+      tags: def.tags,
+      age: 0,
+      animPhase: this.rng.range(0, Math.PI * 2),
+      hitFlash: 0,
+      fireTimer: this.rng.range(1.1, 2.2),
+      specialTimer: type === 'nest' ? 4.2 : 3.2,
+      bossPhase: 1,
+      telegraphTimer: 0,
+      telegraphAngle: 0,
+      dashVx: 0,
+      dashVy: 0,
+      dashTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      acidTimer: 0,
+      poisonTimer: 0,
+      poisonStacks: 0,
+      empStunTimer: 0,
+      slowTimer: 0,
+      lastDamageType: 'bullet',
+      noSplit: false,
+    };
+    this.enemies.push(e);
+
+    if (def.tags.includes('boss')) {
+      this.emit({ type: 'boss_spawn', enemyType: type, name: def.name });
+    }
+    return e;
+  }
+
+  private spawnSurvivor(kind: 'human' | 'llama'): void {
+    let x = WORLD_W * 0.5;
+    let y = WORLD_H * 0.5;
+    for (let i = 0; i < 12; i++) {
+      x = this.rng.range(120, WORLD_W - 120);
+      y = this.rng.range(120, WORLD_H - 120);
+      if (distSq(x, y, this.player.x, this.player.y) > 150 * 150) break;
+    }
+    this.survivors.push({
+      id: this.nextId++,
+      kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      radius: kind === 'llama' ? 13 : 11,
+      animPhase: this.rng.range(0, Math.PI * 2),
+      panicTimer: 0,
+    });
+  }
+
+  private spawnWeaponPickup(weaponId: WeaponId, x: number, y: number, pickupDelay: number): PickupState {
+    if (this.pickups.length >= MAX_PICKUPS) {
+      const xpIdx = this.pickups.findIndex((pk) => pk.kind === 'xp');
+      if (xpIdx >= 0) this.pickups.splice(xpIdx, 1);
+    }
+    const pk: PickupState = {
+      id: this.nextId++,
+      kind: 'weapon',
+      x: clamp(x, 42, WORLD_W - 42),
+      y: clamp(y, 42, WORLD_H - 42),
+      vx: 0,
+      vy: 0,
+      radius: 15,
+      life: 28,
+      maxLife: 28,
+      bobPhase: this.rng.range(0, Math.PI * 2),
+      weaponId,
+      pickupDelay,
+    };
+    this.pickups.push(pk);
+    return pk;
+  }
+
+  private spawnPowerup(powerupId: PowerupId, x: number, y: number): PickupState {
+    if (this.pickups.length >= MAX_PICKUPS) {
+      const xpIdx = this.pickups.findIndex((pk) => pk.kind === 'xp');
+      if (xpIdx >= 0) this.pickups.splice(xpIdx, 1);
+    }
+    const pk: PickupState = {
+      id: this.nextId++,
+      kind: 'powerup',
+      x: clamp(x, 42, WORLD_W - 42),
+      y: clamp(y, 42, WORLD_H - 42),
+      vx: 0,
+      vy: 0,
+      radius: 13,
+      life: 22,
+      maxLife: 22,
+      bobPhase: this.rng.range(0, Math.PI * 2),
+      powerupId,
+      pickupDelay: 0,
+    };
+    this.pickups.push(pk);
+    return pk;
+  }
+
+  private spawnXpGem(x: number, y: number, value: number): void {
+    if (this.pickups.length >= MAX_PICKUPS) {
+      // Auto-credit XP immediately if gem pool is full
+      this.grantXp(value);
+      return;
+    }
+    this.pickups.push({
+      id: this.nextId++,
+      kind: 'xp',
+      x: clamp(x, 28, WORLD_W - 28),
+      y: clamp(y, 28, WORLD_H - 28),
+      vx: this.rng.range(-40, 40),
+      vy: this.rng.range(-40, 40),
+      radius: 7,
+      life: 16,
+      maxLife: 16,
+      bobPhase: this.rng.range(0, Math.PI * 2),
+      xpValue: value,
+      pickupDelay: 0,
+    });
+  }
+
+  private updateSurvivors(dt: number): void {
+    const p = this.player;
+    for (let i = this.survivors.length - 1; i >= 0; i--) {
+      const s = this.survivors[i]!;
+      s.animPhase += dt * 7;
+
+      // Flee nearest enemy
+      let fx = 0;
+      let fy = 0;
+      let nearestD2 = 170 * 170;
+      for (const e of this.enemies) {
+        if (e.type === 'electrode') continue;
+        const d2 = distSq(s.x, s.y, e.x, e.y);
+        if (d2 < nearestD2) {
+          nearestD2 = d2;
+          const d = Math.sqrt(d2) || 1;
+          fx = (s.x - e.x) / d;
+          fy = (s.y - e.y) / d;
+        }
+      }
+      if (fx !== 0 || fy !== 0) {
+        s.vx = fx * 54;
+        s.vy = fy * 54;
+        s.panicTimer = 0.6;
+      } else {
+        s.panicTimer = Math.max(0, s.panicTimer - dt);
+        s.vx *= 0.92;
+        s.vy *= 0.92;
+      }
+
+      s.x = clamp(s.x + s.vx * dt, 50, WORLD_W - 50);
+      s.y = clamp(s.y + s.vy * dt, 50, WORLD_H - 50);
+
+      // Player rescue!
+      const rescueR = p.radius + s.radius + 8;
+      if (distSq(p.x, p.y, s.x, s.y) <= rescueR * rescueR) {
+        p.rescueCount++;
+        p.rescueCombo = Math.min(6, p.rescueCombo + 1);
+        p.rescueComboTimer = 6.5;
+        const points = (s.kind === 'llama' ? 200 : 125) * Math.pow(2, Math.min(p.rescueCombo - 1, 4));
+        p.score += points;
+        this.telemetry.rescues++;
+        this.grantXp(s.kind === 'llama' ? 40 : 28);
+
+        if (this.perkLevel('shepherd') > 0) {
+          p.hp = Math.min(p.maxHp, p.hp + 12 * this.perkLevel('shepherd'));
+          p.shepherdTimer = 4.0 + this.perkLevel('shepherd') * 1.5;
+        }
+
+        this.emit({
+          type: 'rescue',
+          x: s.x,
+          y: s.y,
+          kind: s.kind,
+          points,
+          combo: p.rescueCombo,
+        });
+        this.survivors.splice(i, 1);
+      }
+    }
+  }
+
+  private updateHazards(dt: number): void {
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i]!;
+      h.life -= dt;
+      if (h.life <= 0) {
+        this.hazards.splice(i, 1);
+        continue;
+      }
+
+      h.tickTimer -= dt;
+      const shouldTick = h.tickTimer <= 0;
+      if (shouldTick) h.tickTimer = 0.25;
+
+      const r2 = h.radius * h.radius;
+      if (h.kind === 'timeslow') {
+        for (const e of this.enemies) {
+          if (distSq(h.x, h.y, e.x, e.y) <= r2) {
+            e.slowTimer = Math.max(e.slowTimer, 0.55);
+          }
+        }
+        continue;
+      }
+
+      if (!shouldTick || h.owner !== 'player') continue;
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        if (j >= this.enemies.length) continue;
+        const e = this.enemies[j]!;
+        if (distSq(h.x, h.y, e.x, e.y) <= r2 + e.radius * e.radius) {
+          const dtype: DamageType = h.kind === 'fire' ? 'fire' : h.kind === 'acid' ? 'acid' : 'poison';
+          this.damageEnemy(e, h.dps * 0.25, dtype, 0, 0, true);
+        }
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    const p = this.player;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      if (i >= this.projectiles.length) continue;
+      const pr = this.projectiles[i]!;
+
+      // Enemy projectiles slow down inside time-dilation bubbles
+      let moveScale = 1;
+      if (pr.owner === 'enemy') {
+        for (const h of this.hazards) {
+          if (h.kind === 'timeslow' && distSq(pr.x, pr.y, h.x, h.y) <= h.radius * h.radius) {
+            moveScale = 0.35;
+            break;
+          }
+        }
+      }
+
+      pr.life -= dt;
+      pr.x += pr.vx * dt * moveScale;
+      pr.y += pr.vy * dt * moveScale;
+
+      // Stormcaster drifting ball lightning zaps nearby enemies
+      if (pr.isStormOrb && pr.owner === 'player') {
+        pr.stormZapTimer = (pr.stormZapTimer ?? 0) - dt;
+        if (pr.stormZapTimer <= 0) {
+          pr.stormZapTimer = 0.22;
+          this.zapFromStormOrb(pr);
+        }
+      }
+
+      // Arena wall collision / ricochet
+      const minX = ARENA_MARGIN;
+      const maxX = WORLD_W - ARENA_MARGIN;
+      const minY = ARENA_MARGIN;
+      const maxY = WORLD_H - ARENA_MARGIN;
+      let hitWall = false;
+      if (pr.x < minX || pr.x > maxX) {
+        if (pr.bounces > 0) {
+          pr.vx = -pr.vx;
+          pr.x = clamp(pr.x, minX, maxX);
+          pr.bounces--;
+        } else {
+          hitWall = true;
+        }
+      }
+      if (pr.y < minY || pr.y > maxY) {
+        if (pr.bounces > 0) {
+          pr.vy = -pr.vy;
+          pr.y = clamp(pr.y, minY, maxY);
+          pr.bounces--;
+        } else {
+          hitWall = true;
+        }
+      }
+
+      if (hitWall || pr.life <= 0) {
+        this.projectiles.splice(i, 1);
+        if (pr.isStormOrb && pr.owner === 'player') {
+          this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.4), pr.damage * 1.6);
+        } else if (pr.explodeRadius && pr.owner === 'player') {
+          this.triggerProjectileExplosion(pr);
+        } else if (pr.leaveHazard === 'timeslow' && pr.owner === 'player') {
+          this.spawnHazard('timeslow', pr.x, pr.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
+        }
+        continue;
+      }
+
+      if (pr.owner === 'enemy') {
+        const hitR = pr.radius + p.radius;
+        if (distSq(pr.x, pr.y, p.x, p.y) <= hitR * hitR) {
+          this.projectiles.splice(i, 1);
+          this.hurtPlayer(pr.damage, pr.enemySource ?? 'spitter');
+        }
+        continue;
+      }
+
+      // Player projectile hits enemies
+      let consumed = false;
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        if (j >= this.enemies.length) continue;
+        const e = this.enemies[j]!;
+        if (pr.hitIds.includes(e.id)) continue;
+        const hitR = pr.radius + e.radius;
+        if (distSq(pr.x, pr.y, e.x, e.y) <= hitR * hitR) {
+          pr.hitIds.push(e.id);
+
+          if (pr.empPulse) {
+            const pIdx = this.projectiles.indexOf(pr);
+            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
+            this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 96, pr.damage);
+            consumed = true;
+            break;
+          }
+          if (pr.explodeRadius) {
+            const pIdx = this.projectiles.indexOf(pr);
+            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
+            this.triggerProjectileExplosion(pr);
+            consumed = true;
+            break;
+          }
+
+          const len = Math.hypot(pr.vx, pr.vy) || 1;
+          this.damageEnemy(
+            e,
+            pr.damage,
+            pr.damageType,
+            (pr.vx / len) * pr.knockback,
+            (pr.vy / len) * pr.knockback
+          );
+
+          if (pr.leaveHazard === 'acid') {
+            this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.4), 'player');
+          } else if (pr.leaveHazard === 'timeslow') {
+            this.spawnHazard('timeslow', e.x, e.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
+          }
+
+          if (pr.pierce > 0) {
+            pr.pierce--;
+          } else {
+            const pIdx = this.projectiles.indexOf(pr);
+            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
+            consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (consumed) {
+        continue;
+      }
+    }
+  }
+
+  private zapFromStormOrb(pr: ProjectileState): void {
+    const r2 = 155 * 155;
+    let count = 0;
+    const maxZaps = 2 + this.perkLevel('high_voltage');
+    const color = DAMAGE_TYPE_DEFS.lightning.color;
+    for (const e of [...this.enemies]) {
+      if (count >= maxZaps) break;
+      if (e.hp <= 0) continue;
+      if (distSq(pr.x, pr.y, e.x, e.y) <= r2) {
+        const pts = this.buildArcPoints(pr.x, pr.y, e.x, e.y, 4);
+        this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.14, maxLife: 0.14 });
+        this.emit({ type: 'lightning', points: pts, color });
+        this.damageEnemy(e, pr.damage * (1 + this.perkLevel('high_voltage') * 0.28), 'lightning', 0, 0);
+        count++;
+      }
+    }
+  }
+
+  private triggerEmpExplosion(x: number, y: number, radius: number, damage: number): void {
+    this.spawnShockwave(x, y, radius, 0.032, DAMAGE_TYPE_DEFS.emp.color, true);
+    this.emit({ type: 'explosion', x, y, radius, damageType: 'emp' });
+    const r2 = radius * radius;
+    const stunBonus = 1 + this.perkLevel('emp_overcharge') * 0.4;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (i >= this.enemies.length) continue;
+      const e = this.enemies[i]!;
+      if (distSq(x, y, e.x, e.y) <= r2 + e.radius * e.radius) {
+        const stun = (e.tags.includes('boss') ? 0.9 : 1.9) * stunBonus;
+        e.empStunTimer = Math.max(e.empStunTimer, stun);
+        const dx = e.x - x;
+        const dy = e.y - y;
+        const d = Math.hypot(dx, dy) || 1;
+        this.damageEnemy(e, damage, 'emp', (dx / d) * 120, (dy / d) * 120);
+      }
+    }
+  }
+
+  private triggerProjectileExplosion(pr: ProjectileState): void {
+    const r = pr.explodeRadius ?? 80;
+    this.spawnShockwave(pr.x, pr.y, r, 0.028, pr.color, pr.damageType === 'emp');
+    this.emit({ type: 'explosion', x: pr.x, y: pr.y, radius: r, damageType: pr.damageType });
+    const r2 = r * r;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (i >= this.enemies.length) continue;
+      const e = this.enemies[i]!;
+      if (distSq(pr.x, pr.y, e.x, e.y) <= r2 + e.radius * e.radius) {
+        const dx = e.x - pr.x;
+        const dy = e.y - pr.y;
+        const d = Math.hypot(dx, dy) || 1;
+        this.damageEnemy(e, pr.damage, pr.damageType, (dx / d) * 150, (dy / d) * 150);
+      }
+    }
+    if (pr.leaveHazard === 'fire') {
+      const pyro = this.perkLevel('pyromaniac');
+      this.spawnHazard('fire', pr.x, pr.y, r * 0.72, 3.6 + pyro * 1.1, 34 * (1 + pyro * 0.35), 'player');
+    } else if (pr.leaveHazard === 'acid') {
+      const tox = this.perkLevel('toxic_avenger');
+      this.spawnHazard('acid', pr.x, pr.y, r * 0.7, 3.8, 24 * (1 + tox * 0.4), 'player');
+    }
+  }
+
+  public damageEnemy(
+    e: EnemyState,
+    rawDamage: number,
+    damageType: DamageType,
+    kbX: number,
+    kbY: number,
+    isDot = false
+  ): void {
+    if (e.hp <= 0) return;
+
+    this.hasUsedDamageType[damageType] = true;
+    let dmg = rawDamage * getTypeTagMultiplier(damageType, e.tags);
+
+    // Acid corrosion amplifies all incoming damage
+    if (e.acidTimer > 0) {
+      dmg *= 1.35;
+    }
+
+    // Elemental perks
+    if (damageType === 'fire') dmg *= 1 + this.perkLevel('pyromaniac') * 0.35;
+    if (damageType === 'poison' || damageType === 'acid') dmg *= 1 + this.perkLevel('toxic_avenger') * 0.4;
+    if (damageType === 'bullet') dmg *= 1 + this.perkLevel('sharpshooter') * 0.2;
+
+    // Crit check (bullets + sniper synergies)
+    let isCrit = false;
+    if (!isDot && damageType === 'bullet') {
+      const critChance = 0.08 + this.perkLevel('sharpshooter') * 0.15;
+      if (this.rng.chance(critChance)) {
+        isCrit = true;
+        dmg *= 1.75;
+      }
+    }
+
+    // Elemental Synergy Combos (only on direct hits to avoid infinite DoT loops)
+    if (!isDot) {
+      const catalystMult = 1 + this.perkLevel('elemental_catalyst') * 0.4;
+      if (damageType === 'fire' && e.poisonTimer > 0 && e.poisonStacks > 0) {
+        this.triggerSynergy(e, 'toxic_blast', 42 * e.poisonStacks * catalystMult);
+        e.poisonStacks = 0;
+        e.poisonTimer = 0;
+      } else if (damageType === 'lightning' && e.acidTimer > 0) {
+        this.triggerSynergy(e, 'electrolysis', 0);
+        dmg *= 1.5 * (1 + this.perkLevel('elemental_catalyst') * 0.25);
+        isCrit = true;
+      } else if (damageType === 'laser' && e.empStunTimer > 0) {
+        this.triggerSynergy(e, 'shatter_beam', 0);
+        dmg *= 1.5 * (1 + this.perkLevel('elemental_catalyst') * 0.25);
+        isCrit = true;
+      } else if (damageType === 'bullet' && e.slowTimer > 0) {
+        this.triggerSynergy(e, 'execution', 0);
+        dmg *= 1.4 * (1 + this.perkLevel('elemental_catalyst') * 0.2);
+        isCrit = true;
+      }
+    }
+
+    // Apply status effects
+    if (!isDot) {
+      switch (damageType) {
+        case 'fire': {
+          const pyro = this.perkLevel('pyromaniac');
+          e.burnTimer = Math.max(e.burnTimer, 3.0 + pyro * 0.9);
+          e.burnDps = Math.max(e.burnDps, 18 * (1 + pyro * 0.35));
+          break;
+        }
+        case 'acid': {
+          e.acidTimer = Math.max(e.acidTimer, 4.2);
+          break;
+        }
+        case 'poison': {
+          e.poisonTimer = Math.max(e.poisonTimer, 4.5);
+          e.poisonStacks = Math.min(5, e.poisonStacks + 1);
+          break;
+        }
+        case 'emp': {
+          const stun = (e.tags.includes('boss') ? 0.85 : 1.75) * (1 + this.perkLevel('emp_overcharge') * 0.4);
+          e.empStunTimer = Math.max(e.empStunTimer, stun);
+          break;
+        }
+        case 'timeslow': {
+          e.slowTimer = Math.max(e.slowTimer, 3.6 + this.perkLevel('chrono_mastery') * 1.4);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    const applied = Math.min(e.hp, Math.max(1, dmg));
+    e.hp -= dmg;
+    e.hitFlash = 0.08;
+    e.lastDamageType = damageType;
+
+    this.telemetry.damageByType[damageType] += applied;
+    this.lastProgressTime = this.levelTime;
+
+    if (!e.tags.includes('boss') && e.speed > 0) {
+      const kbResist = e.tags.includes('armored') ? 0.35 : 1;
+      e.vx += kbX * kbResist;
+      e.vy += kbY * kbResist;
+    }
+
+    this.emit({
+      type: 'hit',
+      x: e.x,
+      y: e.y,
+      amount: Math.round(dmg),
+      damageType,
+      isCrit,
+      targetType: e.type,
+    });
+
+    if (e.hp <= 0) {
+      this.killEnemy(e, damageType);
+    }
+  }
+
+  private triggerSynergy(e: EnemyState, synergy: SynergyId, aoeDmg: number): void {
+    const def = SYNERGY_DEFS[synergy];
+    this.telemetry.combos++;
+    this.player.score += synergy === 'toxic_blast' ? 120 : 60;
+    this.emit({ type: 'combo', x: e.x, y: e.y, synergy, label: def.label, color: def.color });
+
+    if (synergy === 'toxic_blast' && aoeDmg > 0) {
+      const radius = 95 * (1 + this.perkLevel('elemental_catalyst') * 0.3);
+      this.spawnShockwave(e.x, e.y, radius, 0.035, def.color, false);
+      this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
+      const r2 = radius * radius;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        if (i >= this.enemies.length) continue;
+        const other = this.enemies[i]!;
+        if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+          this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+        }
+      }
+    }
+  }
+
+  private killEnemy(e: EnemyState, damageType: DamageType): void {
+    const idx = this.enemies.indexOf(e);
+    if (idx < 0) return;
+    this.enemies.splice(idx, 1);
+
+    const isBoss = e.tags.includes('boss');
+    this.player.kills++;
+    this.player.score += e.score;
+    this.telemetry.kills++;
+    this.telemetry.killsByType[damageType]++;
+    this.currentLevelStats.kills++;
+    this.lastProgressTime = this.levelTime;
+
+    // Vampiric healing perk
+    const vamp = this.perkLevel('vampiric');
+    if (vamp > 0) {
+      this.vampiricKillCounter++;
+      if (this.vampiricKillCounter >= 5) {
+        this.vampiricKillCounter = 0;
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2 * vamp);
+      }
+    }
+
+    this.emit({
+      type: 'kill',
+      x: e.x,
+      y: e.y,
+      enemyType: e.type,
+      damageType,
+      isBoss,
+      radius: e.radius,
+    });
+
+    if (isBoss) {
+      this.spawnShockwave(e.x, e.y, 260, 0.05, '#ffe875', true);
+      this.emit({ type: 'explosion', x: e.x, y: e.y, radius: 180, damageType: 'fire' });
+    }
+
+    // Electrode mine detonates on death
+    if (e.type === 'electrode') {
+      const r = 82;
+      this.spawnShockwave(e.x, e.y, r, 0.028, '#ffde59', false);
+      this.emit({ type: 'explosion', x: e.x, y: e.y, radius: r, damageType: 'fire' });
+      const r2 = r * r;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        if (i >= this.enemies.length) continue;
+        const other = this.enemies[i]!;
+        if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+          this.damageEnemy(other, 65, 'fire', 0, 0, true);
+        }
+      }
+    }
+
+    // Poisoned enemies leave a toxic death cloud
+    if (e.poisonTimer > 0 && e.poisonStacks > 0) {
+      const tox = this.perkLevel('toxic_avenger');
+      this.spawnHazard('poison', e.x, e.y, 58 + tox * 18, 3.6, 20 + e.poisonStacks * 6, 'player');
+    }
+
+    // Splitters split unless burning or poisoned
+    if (e.type === 'splitter' && !e.noSplit && e.burnTimer <= 0 && e.poisonTimer <= 0) {
+      for (let k = 0; k < 2; k++) {
+        const child = this.spawnEnemy('swarmer', 'any', e.x + this.rng.range(-18, 18), e.y + this.rng.range(-18, 18));
+        child.noSplit = true;
+      }
+    }
+
+    // XP drop
+    this.spawnXpGem(e.x, e.y, e.xp);
+
+    // Weapon & power-up drop chances
+    if (isBoss) {
+      this.spawnPowerup('medkit', e.x - 24, e.y);
+      if (!this.pistolOnly) {
+        this.spawnWeaponPickup(this.rollWeaponDrop(), e.x + 24, e.y, 0);
+      }
+    } else if (!this.pistolOnly && this.rng.chance(this.levelNumber === 1 ? 0.14 : 0.085)) {
+      this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
+    } else if (this.rng.chance(0.065)) {
+      this.spawnPowerup(this.rollPowerup(), e.x, e.y);
+    }
+  }
+
+  private rollWeaponDrop(): WeaponId {
+    const unlocked = getUnlockedWeapons(this.levelNumber);
+    if (unlocked.length === 0) return 'scattergun';
+    let total = 0;
+    for (const w of unlocked) total += w.dropWeight;
+    let r = this.rng.next() * total;
+    for (const w of unlocked) {
+      r -= w.dropWeight;
+      if (r <= 0) return w.id;
+    }
+    return unlocked[unlocked.length - 1]!.id;
+  }
+
+  private rollPowerup(): PowerupId {
+    const needHeal = this.player.hp < this.player.maxHp * 0.65;
+    if (needHeal && this.rng.chance(0.55)) return 'medkit';
+    const roll = this.rng.next();
+    if (roll < 0.28) return 'medkit';
+    if (roll < 0.45) return 'overdrive';
+    if (roll < 0.62) return 'shield';
+    if (roll < 0.78) return 'fire_bullets';
+    if (roll < 0.90) return 'double_xp';
+    return 'emp_nuke';
+  }
+
+  private updateEnemies(dt: number): void {
+    const p = this.player;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (i >= this.enemies.length) continue;
+      const e = this.enemies[i]!;
+      e.age += dt;
+      e.animPhase += dt * 6;
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+
+      // Status timers & DoT ticks
+      if (e.acidTimer > 0) e.acidTimer = Math.max(0, e.acidTimer - dt);
+      if (e.empStunTimer > 0) e.empStunTimer = Math.max(0, e.empStunTimer - dt);
+      if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+
+      if (e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        this.damageEnemy(e, e.burnDps * dt, 'fire', 0, 0, true);
+        if (e.hp <= 0) continue;
+      }
+      if (e.poisonTimer > 0) {
+        e.poisonTimer = Math.max(0, e.poisonTimer - dt);
+        const dps = (10 + e.poisonStacks * 9) * (1 + this.perkLevel('toxic_avenger') * 0.4);
+        this.damageEnemy(e, dps * dt, 'poison', 0, 0, true);
+        if (e.hp <= 0) continue;
+        if (e.poisonTimer === 0) e.poisonStacks = 0;
+      }
+
+      const stunned = e.empStunTimer > 0;
+      const slowMult = e.slowTimer > 0 ? 0.45 : 1;
+      const moveDt = dt * (stunned ? 0 : slowMult);
+
+      if (!stunned) {
+        this.updateEnemyAi(e, moveDt);
+      } else {
+        e.vx *= 0.85;
+        e.vy *= 0.85;
+      }
+
+      // Apply knockback & velocity
+      e.x = clamp(e.x + e.vx * dt * (e.slowTimer > 0 ? 0.55 : 1), ARENA_MARGIN + e.radius, WORLD_W - ARENA_MARGIN - e.radius);
+      e.y = clamp(e.y + e.vy * dt * (e.slowTimer > 0 ? 0.55 : 1), ARENA_MARGIN + e.radius, WORLD_H - ARENA_MARGIN - e.radius);
+
+      // Soft separation between enemies so hordes read cleanly
+      if (e.speed > 0 && !e.tags.includes('boss')) {
+        for (let j = i - 1; j >= Math.max(0, i - 10); j--) {
+          const o = this.enemies[j]!;
+          const minD = e.radius + o.radius;
+          const dx = e.x - o.x;
+          const dy = e.y - o.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 0.01 && d2 < minD * minD) {
+            const d = Math.sqrt(d2);
+            const push = (minD - d) * 0.35;
+            const nx = dx / d;
+            const ny = dy / d;
+            e.x += nx * push;
+            e.y += ny * push;
+            if (o.speed > 0 && !o.tags.includes('boss')) {
+              o.x -= nx * push;
+              o.y -= ny * push;
+            }
+          }
+        }
+      }
+
+      // Contact damage with player
+      const hitR = e.radius + p.radius - 2;
+      if (distSq(e.x, e.y, p.x, p.y) <= hitR * hitR) {
+        this.hurtPlayer(e.damage, e.type);
+        if (e.type === 'electrode') {
+          this.killEnemy(e, 'fire');
+          continue;
+        }
+      }
+    }
+  }
+
+  private updateEnemyAi(e: EnemyState, dt: number): void {
+    const p = this.player;
+    const dx = p.x - e.x;
+    const dy = p.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    switch (e.type) {
+      case 'electrode': {
+        e.vx = 0;
+        e.vy = 0;
+        break;
+      }
+      case 'nest': {
+        e.vx = 0;
+        e.vy = 0;
+        e.specialTimer -= dt;
+        if (e.specialTimer <= 0 && this.enemies.length < MAX_ENEMIES - 6) {
+          e.specialTimer = 4.5;
+          this.spawnEnemy('swarmer', 'any', e.x + this.rng.range(-24, 24), e.y + this.rng.range(-24, 24));
+        }
+        break;
+      }
+      case 'brain': {
+        // Seek nearest survivor to mutate into a Prog!
+        let targetSurvivor: SurvivorState | null = null;
+        let bestS = Infinity;
+        for (const s of this.survivors) {
+          const d2 = distSq(e.x, e.y, s.x, s.y);
+          if (d2 < bestS) {
+            bestS = d2;
+            targetSurvivor = s;
+          }
+        }
+        if (targetSurvivor) {
+          const sdx = targetSurvivor.x - e.x;
+          const sdy = targetSurvivor.y - e.y;
+          const sd = Math.hypot(sdx, sdy) || 1;
+          e.vx += ((sdx / sd) * e.speed * 1.15 - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((sdy / sd) * e.speed * 1.15 - e.vy) * Math.min(1, dt * 6);
+          if (sd < e.radius + targetSurvivor.radius + 4) {
+            const sx = targetSurvivor.x;
+            const sy = targetSurvivor.y;
+            this.survivors.splice(this.survivors.indexOf(targetSurvivor), 1);
+            this.spawnEnemy('prog', 'any', sx, sy);
+            this.emit({ type: 'convert', x: sx, y: sy });
+          }
+        } else {
+          e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 5);
+          e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 5);
+        }
+        break;
+      }
+      case 'spitter':
+      case 'enforcer': {
+        const desiredDist = e.type === 'spitter' ? 240 : 210;
+        let tvx = 0;
+        let tvy = 0;
+        if (dist > desiredDist + 40) {
+          tvx = nx * e.speed;
+          tvy = ny * e.speed;
+        } else if (dist < desiredDist - 55) {
+          tvx = -nx * e.speed * 0.7;
+          tvy = -ny * e.speed * 0.7;
+        } else {
+          tvx = -ny * e.speed * 0.65;
+          tvy = nx * e.speed * 0.65;
+        }
+        e.vx += (tvx - e.vx) * Math.min(1, dt * 5);
+        e.vy += (tvy - e.vy) * Math.min(1, dt * 5);
+
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.type === 'enforcer' ? 1.85 : 2.2;
+          const aim = Math.atan2(dy, dx);
+          const count = e.type === 'enforcer' ? 2 : 1;
+          for (let k = 0; k < count; k++) {
+            const spread = count === 2 ? (k === 0 ? -0.14 : 0.14) : 0;
+            this.spawnProjectile({
+              owner: 'enemy',
+              enemySource: e.type,
+              damageType: e.type === 'enforcer' ? 'laser' : 'acid',
+              x: e.x + Math.cos(aim + spread) * (e.radius + 6),
+              y: e.y + Math.sin(aim + spread) * (e.radius + 6),
+              vx: Math.cos(aim + spread) * (e.type === 'enforcer' ? 290 : 235),
+              vy: Math.sin(aim + spread) * (e.type === 'enforcer' ? 290 : 235),
+              radius: 5.5,
+              damage: e.type === 'enforcer' ? 11 : 9,
+              life: 3.4,
+              maxLife: 3.4,
+              pierce: 0,
+              bounces: 0,
+              knockback: 0,
+              hitIds: [],
+              color: e.type === 'enforcer' ? '#38bdf8' : '#a3e635',
+              size: 5.5,
+            });
+          }
+        }
+        break;
+      }
+      case 'stalker': {
+        if (e.dashTimer > 0) {
+          e.dashTimer -= dt;
+          e.vx = e.dashVx;
+          e.vy = e.dashVy;
+        } else if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          e.vx *= 0.85;
+          e.vy *= 0.85;
+          if (e.telegraphTimer <= 0) {
+            e.dashTimer = 0.34;
+            e.dashVx = Math.cos(e.telegraphAngle) * 410;
+            e.dashVy = Math.sin(e.telegraphAngle) * 410;
+          }
+        } else {
+          e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 6);
+          e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 6);
+          e.specialTimer -= dt;
+          if (e.specialTimer <= 0 && dist < 310) {
+            e.specialTimer = 2.8;
+            e.telegraphTimer = 0.48;
+            e.telegraphAngle = Math.atan2(dy, dx);
+          }
+        }
+        break;
+      }
+      case 'boss_overseer': {
+        this.updateOverseerBoss(e, dt, nx, ny, dx, dy);
+        break;
+      }
+      case 'boss_omegatron': {
+        this.updateOmegatronBoss(e, dt, nx, ny, dx, dy);
+        break;
+      }
+      default: {
+        // Grunt, Swarmer, Hulk, Prog, Splitter
+        e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 6);
+        e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 6);
+        break;
+      }
+    }
+  }
+
+  private updateOverseerBoss(e: EnemyState, dt: number, nx: number, ny: number, dx: number, dy: number): void {
+    const hpPct = e.hp / e.maxHp;
+    e.bossPhase = hpPct < 0.5 ? 2 : 1;
+
+    // Gentle hover orbit toward mid-distance
+    const orbitX = -ny * 45;
+    const orbitY = nx * 45;
+    e.vx += (nx * e.speed * 0.72 + orbitX - e.vx) * Math.min(1, dt * 3);
+    e.vy += (ny * e.speed * 0.72 + orbitY - e.vy) * Math.min(1, dt * 3);
+
+    // Radial plasma ring
+    e.fireTimer -= dt;
+    if (e.fireTimer <= 0) {
+      e.fireTimer = e.bossPhase === 2 ? 1.9 : 2.5;
+      const count = e.bossPhase === 2 ? 12 : 8;
+      const offset = e.age * 0.6;
+      for (let k = 0; k < count; k++) {
+        const a = offset + (k / count) * Math.PI * 2;
+        this.spawnProjectile({
+          owner: 'enemy',
+          enemySource: 'boss_overseer',
+          damageType: 'laser',
+          x: e.x + Math.cos(a) * (e.radius + 6),
+          y: e.y + Math.sin(a) * (e.radius + 6),
+          vx: Math.cos(a) * 215,
+          vy: Math.sin(a) * 215,
+          radius: 6,
+          damage: 11,
+          life: 4.5,
+          maxLife: 4.5,
+          pierce: 0,
+          bounces: 0,
+          knockback: 0,
+          hitIds: [],
+          color: '#ff2a6d',
+          size: 6,
+        });
+      }
+    }
+
+    // Telegraphed sweeping burst aimed at player
+    e.specialTimer -= dt;
+    if (e.telegraphTimer > 0) {
+      e.telegraphTimer -= dt;
+      if (e.telegraphTimer <= 0) {
+        const a = e.telegraphAngle;
+        for (let s = -1; s <= 1; s++) {
+          const sa = a + s * 0.16;
+          this.spawnProjectile({
+            owner: 'enemy',
+            enemySource: 'boss_overseer',
+            damageType: 'emp',
+            x: e.x + Math.cos(sa) * e.radius,
+            y: e.y + Math.sin(sa) * e.radius,
+            vx: Math.cos(sa) * 320,
+            vy: Math.sin(sa) * 320,
+            radius: 7,
+            damage: 13,
+            life: 3.5,
+            maxLife: 3.5,
+            pierce: 0,
+            bounces: 0,
+            knockback: 0,
+            hitIds: [],
+            color: '#22f3ff',
+            size: 7,
+          });
+        }
+      }
+    } else if (e.specialTimer <= 0) {
+      e.specialTimer = e.bossPhase === 2 ? 4.4 : 5.6;
+      e.telegraphTimer = 0.72;
+      e.telegraphAngle = Math.atan2(dy, dx);
+    }
+  }
+
+  private updateOmegatronBoss(e: EnemyState, dt: number, nx: number, ny: number, dx: number, dy: number): void {
+    const hpPct = e.hp / e.maxHp;
+    e.bossPhase = hpPct < 0.35 ? 3 : hpPct < 0.7 ? 2 : 1;
+
+    if (e.dashTimer > 0) {
+      e.dashTimer -= dt;
+      e.vx = e.dashVx;
+      e.vy = e.dashVy;
+    } else if (e.telegraphTimer > 0) {
+      e.telegraphTimer -= dt;
+      e.vx *= 0.85;
+      e.vy *= 0.85;
+      if (e.telegraphTimer <= 0) {
+        e.dashTimer = 0.55;
+        e.dashVx = Math.cos(e.telegraphAngle) * 300;
+        e.dashVy = Math.sin(e.telegraphAngle) * 300;
+      }
+    } else {
+      e.vx += (nx * e.speed * 0.75 - e.vx) * Math.min(1, dt * 3);
+      e.vy += (ny * e.speed * 0.75 - e.vy) * Math.min(1, dt * 3);
+    }
+
+    // Rotating bullet curtain
+    e.fireTimer -= dt;
+    if (e.fireTimer <= 0) {
+      e.fireTimer = e.bossPhase === 3 ? 0.52 : e.bossPhase === 2 ? 0.72 : 1.05;
+      const arms = e.bossPhase === 3 ? 6 : 4;
+      const spin = e.age * 1.35;
+      for (let k = 0; k < arms; k++) {
+        const a = spin + (k / arms) * Math.PI * 2;
+        this.spawnProjectile({
+          owner: 'enemy',
+          enemySource: 'boss_omegatron',
+          damageType: 'fire',
+          x: e.x + Math.cos(a) * (e.radius + 6),
+          y: e.y + Math.sin(a) * (e.radius + 6),
+          vx: Math.cos(a) * 215,
+          vy: Math.sin(a) * 215,
+          radius: 6,
+          damage: 12,
+          life: 4.5,
+          maxLife: 4.5,
+          pierce: 0,
+          bounces: 0,
+          knockback: 0,
+          hitIds: [],
+          color: e.bossPhase === 3 ? '#ff2a6d' : '#ff9f1c',
+          size: 6,
+        });
+      }
+    }
+
+    // Charge rush or drone wave
+    e.specialTimer -= dt;
+    if (e.specialTimer <= 0) {
+      e.specialTimer = e.bossPhase === 3 ? 4.8 : 6.2;
+      if (this.rng.chance(0.55)) {
+        e.telegraphTimer = 0.7;
+        e.telegraphAngle = Math.atan2(dy, dx);
+      } else if (this.enemies.length < 18) {
+        this.spawnEnemy('swarmer', 'sides');
+        this.spawnEnemy('swarmer', 'sides');
+      }
+    }
+  }
+
+  private hurtPlayer(rawAmount: number, source: EnemyId): void {
+    const p = this.player;
+    if (p.invulnTimer > 0 || p.hp <= 0) return;
+
+    const dmg = Math.max(1, Math.round(rawAmount * Math.pow(0.88, this.perkLevel('thick_skinned'))));
+    let shielded = false;
+    let remaining = dmg;
+    if (p.shield > 0) {
+      shielded = true;
+      const absorbed = Math.min(p.shield, remaining);
+      p.shield -= absorbed;
+      remaining -= absorbed;
+    }
+
+    p.hp = Math.max(0, p.hp - remaining);
+    p.invulnTimer = 0.65;
+    p.hitFlash = 0.22;
+
+    this.currentLevelStats.damageTaken += dmg;
+    this.telemetry.damageTakenByEnemy[source] = (this.telemetry.damageTakenByEnemy[source] ?? 0) + dmg;
+    this.emit({ type: 'player_hurt', x: p.x, y: p.y, amount: dmg, shielded, source });
+
+    // Ion Nova perk discharges EMP shockwave on taking damage
+    if (this.perkLevel('ion_nova') > 0 && p.ionNovaCooldown <= 0) {
+      p.ionNovaCooldown = 2.5;
+      this.triggerEmpExplosion(p.x, p.y, 160 + this.perkLevel('ion_nova') * 45, 55);
+    }
+
+    if (p.hp <= 0) {
+      this.phase = 'game_over';
+      this.telemetry.outcome = 'game_over';
+      this.telemetry.score = p.score;
+      this.currentLevelStats.cleared = false;
+      this.currentLevelStats.endHpPct = 0;
+      this.currentLevelStats.killedBy = source;
+      this.telemetry.levels.push({ ...this.currentLevelStats });
+      this.emit({ type: 'game_over', score: p.score, level: this.levelNumber });
+    }
+  }
+
+  private updatePickups(dt: number): void {
+    const p = this.player;
+    p.nearbyWeaponPickupId = null;
+    const magnetRadius = 115 + this.perkLevel('bonus_magnet') * 85;
+    const magnetR2 = magnetRadius * magnetRadius;
+
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i]!;
+      pk.bobPhase += dt * 4.2;
+      pk.life -= dt;
+      if (pk.pickupDelay > 0) pk.pickupDelay = Math.max(0, pk.pickupDelay - dt);
+
+      pk.x = clamp(pk.x + pk.vx * dt, 36, WORLD_W - 36);
+      pk.y = clamp(pk.y + pk.vy * dt, 36, WORLD_H - 36);
+      pk.vx *= Math.pow(0.06, dt);
+      pk.vy *= Math.pow(0.06, dt);
+
+      // Volatile Toss dropped weapon grenade countdown / detonation
+      if (pk.volatileTimer !== undefined) {
+        pk.volatileTimer -= dt;
+        let hitEnemy = false;
+        for (const e of this.enemies) {
+          if (distSq(pk.x, pk.y, e.x, e.y) <= (pk.radius + e.radius + 10) * (pk.radius + e.radius + 10)) {
+            hitEnemy = true;
+            break;
+          }
+        }
+        if (pk.volatileTimer <= 0 || hitEnemy) {
+          this.detonateVolatileWeapon(pk);
+          this.pickups.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (pk.life <= 0) {
+        this.pickups.splice(i, 1);
+        continue;
+      }
+
+      // Magnet pull for XP & powerups
+      if (pk.kind === 'xp' || (pk.kind === 'powerup' && this.perkLevel('bonus_magnet') > 0)) {
+        const d2 = distSq(pk.x, pk.y, p.x, p.y);
+        if (d2 < magnetR2 && d2 > 1) {
+          const d = Math.sqrt(d2);
+          const pull = pk.kind === 'xp' ? 390 : 220;
+          pk.x += ((p.x - pk.x) / d) * pull * dt;
+          pk.y += ((p.y - pk.y) / d) * pull * dt;
+        }
+      }
+
+      const touchR = p.radius + pk.radius + 4;
+      const d2 = distSq(pk.x, pk.y, p.x, p.y);
+
+      if (pk.kind === 'xp' && d2 <= touchR * touchR) {
+        this.grantXp(pk.xpValue ?? 10);
+        this.pickups.splice(i, 1);
+        continue;
+      }
+
+      if (pk.kind === 'powerup' && pk.powerupId && d2 <= touchR * touchR) {
+        this.collectPowerup(pk.powerupId, pk.x, pk.y);
+        this.pickups.splice(i, 1);
+        continue;
+      }
+
+      if (pk.kind === 'weapon' && pk.weaponId && pk.pickupDelay <= 0 && !this.pistolOnly) {
+        const interactR = p.radius + pk.radius + 22;
+        if (d2 <= touchR * touchR) {
+          const collected = this.tryCollectWeapon(pk.weaponId, pk.clip);
+          if (collected) {
+            this.pickups.splice(i, 1);
+            continue;
+          }
+          p.nearbyWeaponPickupId = pk.id;
+        } else if (d2 <= interactR * interactR && p.nearbyWeaponPickupId === null) {
+          // Only mark swap prompt if all slots full
+          if (p.slots.every((s) => s !== null)) {
+            p.nearbyWeaponPickupId = pk.id;
+          }
+        }
+      }
+    }
+  }
+
+  private detonateVolatileWeapon(pk: PickupState): void {
+    const def = WEAPON_DEFS[pk.weaponId ?? 'pulse_pistol'];
+    const radius = 128 + this.perkLevel('volatile_toss') * 32;
+    const dmg = 135 * this.perkLevel('volatile_toss') * this.getGlobalDamageMult();
+    this.spawnShockwave(pk.x, pk.y, radius, 0.045, def.color, def.damageType === 'emp');
+    this.emit({ type: 'explosion', x: pk.x, y: pk.y, radius, damageType: def.damageType });
+    const r2 = radius * radius;
+    for (const e of [...this.enemies]) {
+      if (e.hp <= 0) continue;
+      if (distSq(pk.x, pk.y, e.x, e.y) <= r2 + e.radius * e.radius) {
+        this.damageEnemy(e, dmg, def.damageType, 0, 0);
+      }
+    }
+    if (def.damageType === 'fire' || def.damageType === 'acid' || def.damageType === 'poison' || def.damageType === 'timeslow') {
+      this.spawnHazard(def.damageType, pk.x, pk.y, radius * 0.65, 4.0, 28, 'player');
+    }
+  }
+
+  private tryCollectWeapon(weaponId: WeaponId, clip?: number): boolean {
+    const p = this.player;
+    // Duplicate weapon refills clip & boosts score slightly
+    const existing = p.slots.find((s) => s && s.weaponId === weaponId);
+    if (existing) {
+      existing.clip = existing.maxClip;
+      existing.reloadTimer = 0;
+      p.score += 50;
+      this.emit({
+        type: 'pickup',
+        x: p.x,
+        y: p.y,
+        kind: 'weapon',
+        label: `${WEAPON_DEFS[weaponId].shortName} AMMO`,
+        color: WEAPON_DEFS[weaponId].color,
+      });
+      return true;
+    }
+
+    // Empty slot takes the weapon automatically
+    const emptyIdx = p.slots.findIndex((s) => s === null);
+    if (emptyIdx >= 0) {
+      const slot = this.makeWeaponSlot(weaponId);
+      if (clip !== undefined && clip > 0) slot.clip = Math.min(slot.maxClip, clip);
+      p.slots[emptyIdx] = slot;
+      // Auto-equip if upgrade over pulse_pistol
+      if (WEAPON_DEFS[weaponId].tier > WEAPON_DEFS[this.getActiveSlot().weaponId].tier) {
+        p.activeSlot = emptyIdx;
+      }
+      this.telemetry.weaponsPicked[weaponId] = (this.telemetry.weaponsPicked[weaponId] ?? 0) + 1;
+      this.emit({
+        type: 'pickup',
+        x: p.x,
+        y: p.y,
+        kind: 'weapon',
+        label: WEAPON_DEFS[weaponId].shortName,
+        color: WEAPON_DEFS[weaponId].color,
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  private collectPowerup(id: PowerupId, x: number, y: number): void {
+    const p = this.player;
+    const durMult = 1 + this.perkLevel('bonus_magnet') * 0.3;
+    switch (id) {
+      case 'medkit':
+        p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.32));
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '+MEDKIT', color: '#4ade80' });
+        break;
+      case 'overdrive':
+        p.overdriveTimer = Math.max(p.overdriveTimer, 8.5 * durMult);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'OVERDRIVE!', color: '#facc15' });
+        break;
+      case 'shield':
+        p.shield = p.maxShield;
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '+SHIELD', color: '#38bdf8' });
+        break;
+      case 'fire_bullets':
+        p.fireBulletsTimer = Math.max(p.fireBulletsTimer, 7.5 * durMult);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'FIRE BULLETS!', color: '#ff6a1a' });
+        break;
+      case 'double_xp':
+        p.doubleXpTimer = Math.max(p.doubleXpTimer, 10 * durMult);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '2X XP!', color: '#c084fc' });
+        break;
+      case 'emp_nuke':
+        this.triggerEmpExplosion(p.x, p.y, 440, 115);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'EMP NOVA!', color: '#22f3ff' });
+        break;
+    }
+  }
+
+  public grantXp(amount: number): void {
+    const p = this.player;
+    const mult =
+      (1 + this.perkLevel('swift_learner') * 0.25) * (p.doubleXpTimer > 0 ? 2 : 1);
+    p.xp += amount * mult;
+    while (p.xp >= p.nextXp) {
+      p.xp -= p.nextXp;
+      p.xpLevel++;
+      p.nextXp = Math.round(p.nextXp * 1.28 + 30);
+      if (!this.perksDisabled) {
+        p.pendingPerks++;
+      }
+      this.emit({ type: 'level_up', level: p.xpLevel, x: p.x, y: p.y });
+    }
+  }
+
+  public applyPerkChoice(choiceIndex: number): boolean {
+    const p = this.player;
+    const perkId = p.perkChoices[choiceIndex];
+    if (!perkId) return false;
+
+    p.perks[perkId] = (p.perks[perkId] ?? 0) + 1;
+    this.telemetry.perksPicked[perkId] = (this.telemetry.perksPicked[perkId] ?? 0) + 1;
+
+    // Immediate perk effects
+    if (perkId === 'thick_skinned') {
+      p.maxHp += 35;
+      p.hp = Math.min(p.maxHp, p.hp + 35);
+    } else if (perkId === 'glass_cannon') {
+      p.maxHp = Math.max(30, p.maxHp - 15);
+      p.hp = Math.min(p.hp, p.maxHp);
+    } else if (perkId === 'extended_mags') {
+      for (const s of p.slots) {
+        if (!s) continue;
+        s.maxClip = this.computeMaxClip(WEAPON_DEFS[s.weaponId].clipSize);
+        s.clip = s.maxClip;
+      }
+    } else if (perkId === 'fast_loader') {
+      for (const s of p.slots) {
+        if (!s) continue;
+        s.reloadDuration = this.computeReloadTime(WEAPON_DEFS[s.weaponId].reloadTime);
+      }
+    }
+
+    p.pendingPerks = Math.max(0, p.pendingPerks - 1);
+    p.perkChoices = [];
+    this.emit({ type: 'perk_pick', perkId });
+
+    if (p.pendingPerks > 0) {
+      p.perkChoices = rollPerkChoices(p, this.rng, 4);
+      if (p.perkChoices.length === 0) {
+        p.pendingPerks = 0;
+        this.phase = 'playing';
+      }
+    } else {
+      this.phase = 'playing';
+    }
+    return true;
+  }
+
+  /** Helper to confirm if every damage type in the sim is valid. */
+  public getDamageTypesUsed(): DamageType[] {
+    return ALL_DAMAGE_TYPES.filter((dt) => this.hasUsedDamageType[dt]);
+  }
+}
+
+export { PERK_DEFS };

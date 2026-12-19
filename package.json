@@ -1,0 +1,22 @@
+{
+  "name": "crimsotron",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Retro-pixel twin-stick arena shooter fusing Robotron 2084, Llamatron, and Crimsonland with WebGL2 GLSL FX, procedural WebAudio, multi-input controls, and a headless BalanceBot.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "balance": "tsx scripts/balance.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
