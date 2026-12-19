@@ -127,6 +127,7 @@ export interface InputFrame {
   pickupInteract: boolean;
   pause: boolean;
   perkChoice: number | null;
+  openPerkMenu: boolean;
 }
 
 export function emptyInput(): InputFrame {
@@ -145,6 +146,7 @@ export function emptyInput(): InputFrame {
     pickupInteract: false,
     pause: false,
     perkChoice: null,
+    openPerkMenu: false,
   };
 }
 
@@ -374,7 +376,7 @@ export interface ShockwaveVisual {
   maxLife: number;
 }
 
-export type GameMode = 'campaign' | 'survival' | 'rush';
+export type GameMode = 'campaign' | 'survival' | 'rush' | 'quest';
 export type GamePhase =
   | 'playing'
   | 'awaiting_perk'
@@ -388,6 +390,9 @@ export interface GameSimConfig {
   perksDisabled?: boolean;
   startLevel?: number;
   pistolOnly?: boolean;
+  questId?: string;
+  unlockedWeapons?: ReadonlySet<WeaponId>;
+  unlockedPerks?: ReadonlySet<PerkId>;
 }
 
 export interface SpawnEntry {
@@ -428,6 +433,9 @@ export interface RunTelemetry {
   weaponDrops: number;
   perksPicked: Partial<Record<PerkId, number>>;
   levels: LevelStats[];
+  questId?: string;
+  questTimeBonus?: number;
+  questFinalTime?: number;
 }
 
 export type SimEvent =

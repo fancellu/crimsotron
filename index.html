@@ -54,6 +54,7 @@
             <button id="btn-hud-bot" type="button" class="mini-btn" title="Toggle Live Bot Demo (F8)">BOT</button>
             <button id="btn-hud-pause" type="button" class="mini-btn" title="Pause (Esc / P)">❚❚</button>
           </div>
+          <button id="btn-perk-ready" type="button" class="perk-ready-btn hidden" title="Open Perk Menu (Tab / Select)">★ YOU HAVE A PERK · [TAB]</button>
         </div>
       </div>
 
@@ -73,12 +74,13 @@
         <div class="title-kicker">ROBOTRON × LLAMATRON × CRIMSONLAND</div>
         <h1 class="game-title">CRIMSO<span>TRON</span></h1>
         <p class="title-sub">
-          8 Elemental Damage Types · 14 Droppable Weapons · 24 Perks · Cyber-Llamas · WebGL2 GLSL
+          8 Elemental Damage Types · 17 Weapons · 31 Perks · 30 Quests · WebGL2 GLSL
         </p>
         <div class="title-buttons">
-          <button id="btn-play-campaign" type="button" class="arcade-btn primary">PLAY CAMPAIGN</button>
+          <button id="btn-play-quests" type="button" class="arcade-btn primary">QUESTS</button>
           <button id="btn-play-survival" type="button" class="arcade-btn cyan">SURVIVAL</button>
-          <button id="btn-play-rush" type="button" class="arcade-btn gold">RUSH MODE</button>
+          <button id="btn-play-campaign" type="button" class="arcade-btn gold">CAMPAIGN</button>
+          <button id="btn-play-rush" type="button" class="arcade-btn ghost">RUSH MODE</button>
           <button id="btn-high-scores" type="button" class="arcade-btn ghost">HIGH SCORES</button>
           <button id="btn-watch-bot" type="button" class="arcade-btn ghost">WATCH BOT DEMO</button>
         </div>
@@ -89,6 +91,7 @@
           <span><b>1-3 / LB-RB / Y</b> Weapons</span>
           <span><b>G / B</b> Drop Gun</span>
           <span><b>E / X</b> Trade Crate</span>
+          <span><b>TAB / SELECT</b> Perks</span>
           <span><b>ARROWS / D-PAD + ENTER / A</b> Menus</span>
           <span><b>F2</b> CRT</span>
         </div>
@@ -99,8 +102,12 @@
     <div id="perk-screen" class="overlay hidden">
       <div class="modal-card wide">
         <div class="modal-kicker">LEVEL UP</div>
-        <h2 class="modal-title">CHOOSE A PERK</h2>
+        <h2 id="perk-modal-title" class="modal-title">CHOOSE A PERK</h2>
+        <div id="perk-modal-sub" class="modal-sub">Pick now or press ESC / B to save for later</div>
         <div id="perk-grid" class="perk-grid"></div>
+        <div class="modal-actions perk-footer">
+          <button id="btn-perk-later" type="button" class="arcade-btn small ghost">SAVE FOR LATER [ESC]</button>
+        </div>
       </div>
     </div>
 
@@ -123,8 +130,10 @@
           <button id="btn-mute" type="button" class="arcade-btn small ghost">Audio: ON</button>
         </div>
         <div id="pause-perks" class="pause-perks hidden"></div>
+        <div id="pause-unlocks" class="pause-perks"></div>
         <div class="modal-actions">
           <button id="btn-take-over" type="button" class="arcade-btn gold hidden">TAKE OVER (STOP BOT)</button>
+          <button id="btn-pause-unlocks" type="button" class="arcade-btn small ghost">VIEW UNLOCKS</button>
           <button id="btn-resume" type="button" class="arcade-btn primary">RESUME</button>
           <button id="btn-restart" type="button" class="arcade-btn cyan">RESTART</button>
           <button id="btn-title" type="button" class="arcade-btn ghost">TITLE</button>
@@ -136,9 +145,12 @@
     <div id="end-screen" class="overlay hidden">
       <div class="modal-card">
         <div id="new-record-badge" class="new-record hidden">★ NEW HIGH SCORE! ★</div>
+        <div id="quest-unlock-banner" class="quest-unlock-banner hidden"></div>
         <h2 id="end-title" class="end-title win">SECTOR SECURED!</h2>
         <div id="end-stats" class="stats-grid"></div>
         <div class="modal-actions">
+          <button id="btn-next-quest" type="button" class="arcade-btn primary hidden">NEXT QUEST</button>
+          <button id="btn-quest-select" type="button" class="arcade-btn cyan hidden">QUESTS</button>
           <button id="btn-endless-continue" type="button" class="arcade-btn cyan hidden">PLAY SURVIVAL</button>
           <button id="btn-end-restart" type="button" class="arcade-btn primary">PLAY AGAIN</button>
           <button id="btn-end-scores" type="button" class="arcade-btn ghost">HIGH SCORES</button>
@@ -160,6 +172,43 @@
         <div id="scores-list" class="scores-list"></div>
         <div class="modal-actions">
           <button id="btn-scores-back" type="button" class="arcade-btn primary">BACK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quest Mode Screen (30 quests across 3 tiers — unlocks weapons & perks) -->
+    <div id="quest-screen" class="overlay hidden">
+      <div class="modal-card wide">
+        <div class="modal-kicker">EARN WEAPONS &amp; PERKS FOR ALL MODES</div>
+        <h2 class="modal-title">QUEST MODE</h2>
+        <div id="quest-progress-summary" class="quest-progress-summary">0 / 30 QUESTS · 3 / 17 WEAPONS · 15 / 31 PERKS</div>
+        <div class="scores-tabs">
+          <button id="tab-tier-1" type="button" class="tab-btn active">TIER 1: OUTPOST</button>
+          <button id="tab-tier-2" type="button" class="tab-btn">TIER 2: NEON FRONT</button>
+          <button id="tab-tier-3" type="button" class="tab-btn">TIER 3: OMEGA</button>
+        </div>
+        <div id="quest-grid" class="quest-grid"></div>
+        <div class="modal-actions">
+          <button id="btn-quest-sandbox" type="button" class="arcade-btn small ghost">SANDBOX UNLOCK: OFF</button>
+          <button id="btn-quest-unlocks" type="button" class="arcade-btn small cyan">VIEW UNLOCKS</button>
+          <button id="btn-quest-back" type="button" class="arcade-btn primary">BACK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Unlocks / Armory Screen (shows all earned & locked weapons/perks) -->
+    <div id="unlocks-screen" class="overlay hidden">
+      <div class="modal-card wide">
+        <div class="modal-kicker">SAVED LOCALLY IN BROWSER (LOCALSTORAGE)</div>
+        <h2 class="modal-title">UNLOCKED ARSENAL</h2>
+        <div id="unlocks-summary" class="quest-progress-summary">3 / 17 WEAPONS · 15 / 31 PERKS</div>
+        <div class="scores-tabs">
+          <button id="tab-unlock-weapons" type="button" class="tab-btn active">WEAPONS</button>
+          <button id="tab-unlock-perks" type="button" class="tab-btn">PERKS</button>
+        </div>
+        <div id="unlocks-grid" class="unlocks-grid"></div>
+        <div class="modal-actions">
+          <button id="btn-unlocks-back" type="button" class="arcade-btn primary">BACK</button>
         </div>
       </div>
     </div>

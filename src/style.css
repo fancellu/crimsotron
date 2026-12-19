@@ -291,6 +291,26 @@ body {
   border-radius: 4px;
 }
 
+.perk-ready-btn {
+  pointer-events: auto;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #07080f;
+  background: linear-gradient(90deg, var(--gold), #ffbe0b);
+  border: 2px solid #fff6c2;
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(255, 232, 117, 0.72);
+  animation: pulse 0.65s infinite alternate;
+}
+
+.perk-ready-btn:hover {
+  transform: scale(1.04);
+}
+
 .mini-btn {
   background: var(--panel);
   color: var(--text);
@@ -658,6 +678,207 @@ body {
   letter-spacing: 0.12em;
   color: var(--gold);
   margin-bottom: 16px;
+}
+
+.modal-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: -10px;
+  margin-bottom: 14px;
+}
+
+.perk-footer {
+  margin-top: 14px;
+}
+
+.quest-progress-summary {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cyan);
+  letter-spacing: 0.08em;
+  margin-top: -8px;
+  margin-bottom: 12px;
+}
+
+.quest-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.quest-card {
+  font-family: inherit;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(34, 243, 255, 0.32);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: transform 0.08s ease, box-shadow 0.1s ease;
+}
+
+.quest-card.cleared {
+  border-color: rgba(66, 230, 106, 0.65);
+  background: rgba(12, 30, 24, 0.88);
+}
+
+.quest-card.locked {
+  opacity: 0.44;
+  cursor: not-allowed;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.quest-card:not(:disabled):hover,
+.quest-card.menu-focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  transform: translateY(-2px);
+  box-shadow: 0 0 18px rgba(255, 232, 117, 0.42);
+}
+
+.quest-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.quest-num {
+  color: var(--gold);
+}
+
+.quest-time {
+  color: var(--green);
+}
+
+.quest-lock {
+  color: var(--muted);
+}
+
+.quest-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--text);
+}
+
+.quest-reward {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--rcol, var(--cyan));
+}
+
+.quest-unlock-banner {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--green);
+  background: rgba(12, 42, 26, 0.85);
+  border: 1px solid rgba(66, 230, 106, 0.65);
+  border-radius: 7px;
+  padding: 7px 12px;
+  margin-bottom: 10px;
+  letter-spacing: 0.08em;
+}
+
+.pause-unlocks-sub {
+  font-size: 9px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+.unlocks-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.unlock-card {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid color-mix(in srgb, var(--ucol, var(--cyan)) 58%, transparent);
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.unlock-card.locked {
+  opacity: 0.48;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.unlock-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.unlock-status {
+  color: var(--green);
+}
+
+.unlock-card.locked .unlock-status {
+  color: var(--muted);
+}
+
+.unlock-tag {
+  color: var(--ucol, var(--cyan));
+}
+
+.unlock-name {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--ucol, var(--text));
+}
+
+.unlock-card.locked .unlock-name {
+  color: var(--muted);
+}
+
+.unlock-desc {
+  font-size: 10px;
+  line-height: 1.3;
+  color: #cbd5e1;
+}
+
+.unlock-source {
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--gold);
+  margin-top: 2px;
+}
+
+.unlock-card.locked .unlock-source {
+  color: #94a3b8;
+}
+
+@media (max-width: 760px) {
+  .unlocks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .quest-grid,
+  .unlocks-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .perk-grid {

@@ -4,14 +4,19 @@ import { InputManager } from './input/InputManager';
 import { TouchOverlay } from './input/TouchOverlay';
 import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
+import { getNextQuest, getQuestById } from './sim/data/quests';
 import { GameSim } from './sim/GameSim';
 import { FIXED_DT, type GameMode } from './sim/types';
 import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
+import { ProgressionStore } from './ui/ProgressionStore';
 
 const highScores = new HighScoreStore();
+const progression = new ProgressionStore();
 let previousScreenBeforeScores: ScreenState = 'title';
+let previousScreenBeforeUnlocks: ScreenState = 'paused';
+let currentQuestId = '1.1';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const renderer = new WebGLRenderer(canvas);
@@ -77,29 +82,47 @@ function equipDemoLoadout(targetSim: GameSim, level: number): void {
   }
 }
 
-function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1): void {
+function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?: string): void {
   currentMode = mode;
+  if (mode === 'quest' && questId) {
+    currentQuestId = questId;
+  }
   botDemoActive = withBot;
   paused = false;
   const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-  sim = new GameSim({ seed, mode, startLevel });
-  equipDemoLoadout(sim, startLevel);
+  sim = new GameSim({
+    seed,
+    mode,
+    startLevel,
+    questId: mode === 'quest' ? currentQuestId : undefined,
+    unlockedWeapons: withBot ? undefined : progression.getUnlockedWeapons(),
+    unlockedPerks: withBot ? undefined : progression.getUnlockedPerks(),
+  });
+  if (withBot && mode !== 'quest') {
+    equipDemoLoadout(sim, startLevel);
+  }
   demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
   renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
   screen = 'playing';
   music.setPlaying(true);
   hud.setNewRecord(false);
-  hud.showBanner(
-    mode === 'rush' ? 'RUSH MODE' : mode === 'survival' ? 'SURVIVAL' : `SECTOR ${startLevel}`,
-    mode === 'rush' ? 'Survive! Endless Rifle!' : mode === 'survival' ? 'Escalating Arena!' : sim.levelDef.name,
-    2.2,
-    sim.levelDef.isBoss && mode === 'campaign'
-  );
+  hud.setQuestResult(null);
+  if (mode === 'quest' && sim.questDef) {
+    hud.showBanner(`QUEST ${sim.questDef.id}`, sim.questDef.title, 2.2, sim.levelDef.isBoss);
+  } else {
+    hud.showBanner(
+      mode === 'rush' ? 'RUSH MODE' : mode === 'survival' ? 'SURVIVAL' : `SECTOR ${startLevel}`,
+      mode === 'rush' ? 'Survive! Endless Rifle!' : mode === 'survival' ? 'Escalating Arena!' : sim.levelDef.name,
+      2.2,
+      sim.levelDef.isBoss && mode === 'campaign'
+    );
+  }
   if (paramHoldPerk && withBot) {
-    // Queue a perk pick after a moment so the modal pops up over active Sector combat
+    // Queue a perk pick and open the modal over active Sector combat for preview/screenshots
     setTimeout(() => {
       if (screen === 'playing' && sim.phase === 'playing') {
         sim.grantXp(sim.player.nextXp);
+        if (sim.openPerkMenu()) screen = 'perk';
       }
     }, 3200);
   }
@@ -132,8 +155,19 @@ const input = new InputManager(canvas, {
       music.setPlaying(true);
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
+    } else if (screen === 'perk') {
+      sim.closePerkMenu();
+      screen = 'playing';
+      input.clearMenuQueues();
+      input.beginPostMenuGrace(0.2);
     } else if (screen === 'scores') {
       screen = previousScreenBeforeScores;
+      input.clearMenuQueues();
+    } else if (screen === 'quests') {
+      screen = 'title';
+      input.clearMenuQueues();
+    } else if (screen === 'unlocks') {
+      screen = previousScreenBeforeUnlocks;
       input.clearMenuQueues();
     }
   },
@@ -165,6 +199,45 @@ const hud = new HudController({
     audio.unlock();
     startNewRun('campaign', true);
   },
+  onOpenQuests: () => {
+    const q = getQuestById(currentQuestId);
+    hud.setQuestTier(q?.major ?? 1);
+    screen = 'quests';
+    input.clearMenuQueues();
+  },
+  onCloseQuests: () => {
+    screen = 'title';
+    input.clearMenuQueues();
+  },
+  onStartQuest: (questId) => {
+    audio.unlock();
+    startNewRun('quest', false, 1, questId);
+  },
+  onNextQuest: () => {
+    audio.unlock();
+    const next = getNextQuest(currentQuestId);
+    if (next) {
+      startNewRun('quest', false, 1, next.id);
+    } else {
+      hud.setQuestTier(3);
+      screen = 'quests';
+    }
+  },
+  onToggleSandbox: () => {
+    progression.setSandboxUnlockAll(!progression.isSandboxUnlockAll());
+    hud.renderQuests();
+    hud.renderUnlocks();
+  },
+  onOpenUnlocks: () => {
+    previousScreenBeforeUnlocks = screen === 'unlocks' ? previousScreenBeforeUnlocks : screen;
+    hud.renderUnlocks();
+    screen = 'unlocks';
+    input.clearMenuQueues();
+  },
+  onCloseUnlocks: () => {
+    screen = previousScreenBeforeUnlocks;
+    input.clearMenuQueues();
+  },
   onOpenScores: () => {
     previousScreenBeforeScores = screen === 'scores' ? previousScreenBeforeScores : screen;
     hud.setScoresMode(currentMode);
@@ -172,6 +245,20 @@ const hud = new HudController({
   },
   onCloseScores: () => {
     screen = previousScreenBeforeScores;
+  },
+  onOpenPerkMenu: () => {
+    if (screen === 'playing' && sim.openPerkMenu()) {
+      screen = 'perk';
+      input.clearMenuQueues();
+    }
+  },
+  onClosePerkMenu: () => {
+    if (screen === 'perk') {
+      sim.closePerkMenu();
+      screen = 'playing';
+      input.clearMenuQueues();
+      input.beginPostMenuGrace(0.2);
+    }
   },
   onResume: () => {
     if (screen === 'playing') {
@@ -186,7 +273,12 @@ const hud = new HudController({
   },
   onRestart: () => {
     audio.unlock();
-    startNewRun(currentMode, botDemoActive && screen !== 'game_over' && screen !== 'victory');
+    startNewRun(
+      currentMode,
+      botDemoActive && screen !== 'game_over' && screen !== 'victory',
+      1,
+      currentMode === 'quest' ? currentQuestId : undefined
+    );
   },
   onReturnTitle: () => returnToTitle(),
   onContinueEndless: () => {
@@ -234,7 +326,7 @@ const hud = new HudController({
   },
   onSfxVolume: (v) => audio.setSfxVolume(v),
   onMusicVolume: (v) => audio.setMusicVolume(v),
-}, highScores);
+}, highScores, progression);
 
 syncSettings();
 
@@ -245,8 +337,16 @@ const menuNav = new MenuNavigator({
       screen = 'playing';
       music.setPlaying(true);
       input.beginPostMenuGrace(0.22);
+    } else if (screen === 'perk') {
+      sim.closePerkMenu();
+      screen = 'playing';
+      input.beginPostMenuGrace(0.22);
     } else if (screen === 'scores') {
       screen = previousScreenBeforeScores;
+    } else if (screen === 'quests') {
+      screen = 'title';
+    } else if (screen === 'unlocks') {
+      screen = previousScreenBeforeUnlocks;
     }
   },
   onActivate: () => {
@@ -319,20 +419,29 @@ function frame(now: number): void {
             screen = 'victory';
             music.setPlaying(false);
             if (!botDemoActive) {
-              const isNew = highScores.record({
-                mode: sim.mode,
-                score: sim.telemetry.score,
-                duration: sim.telemetry.duration,
-                level: sim.telemetry.maxLevel,
-                kills: sim.telemetry.kills,
-                rescues: sim.telemetry.rescues,
-              });
-              hud.setNewRecord(isNew);
+              if (sim.mode === 'quest') {
+                const res = progression.recordQuestClear(
+                  currentQuestId,
+                  sim.telemetry.questFinalTime ?? sim.levelTime
+                );
+                hud.setQuestResult(res);
+                hud.setNewRecord(res.isNewBest);
+              } else {
+                const isNew = highScores.record({
+                  mode: sim.mode,
+                  score: sim.telemetry.score,
+                  duration: sim.telemetry.duration,
+                  level: sim.telemetry.maxLevel,
+                  kills: sim.telemetry.kills,
+                  rescues: sim.telemetry.rescues,
+                });
+                hud.setNewRecord(isNew);
+              }
             }
           } else if (sim.phase === 'game_over') {
             screen = 'game_over';
             music.setPlaying(false);
-            if (!botDemoActive) {
+            if (!botDemoActive && sim.mode !== 'quest') {
               const isNew = highScores.record({
                 mode: sim.mode,
                 score: sim.telemetry.score,

@@ -183,3 +183,7 @@ Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
 - [x] **Track C — Signature Weird Weapons**: Shrinkifier 5K, Splitter Gun, Seeker Swarm, and snowballing piercing pool on Helios Rail (17 total weapons).
 - [x] **Track D — Rule-Bending Perks**: Radioactive, Plaguebearer, Evil Eyes, Pyrokinetic, Long Distance Runner, Mr. Melee, Man Bomb (31 total perks).
 - [x] **Track E — Modes & High Scores**: True Survival mode, Rush mode, and persistent `localStorage` High Scores dialog.
+- [x] **Track F — Earned Progression, Banked Perks & Quest Mode**:
+  - [x] Non-blocking Crimsonland-style banked perks (`pendingPerks` stack up; top-right `"YOU HAVE A PERK · [TAB]"` / `[SELECT]` badge opens the perk modal on demand, `ESC`/`B` defers without losing or rerolling choices).
+  - [x] Steeper earned XP curve (`220 + 140 * L^1.65`), tightened perk stacks & values (incl. `Sharpshooter` -5% RoF trade-off), and tightened weapon drop economy.
+  - [x] **30-Quest Quest Mode** (3 tiers × 10 quests: *Outpost Breach*, *Neon Front*, *Omega Protocol*) with `localStorage` `ProgressionStore` unlocking all 14 non-starter weapons and 16 non-starter perks across Quests, Survival, and Campaign (+ Sandbox Unlock toggle and `-1s` unspent-perk / `-0.5s` rescue time bonuses).

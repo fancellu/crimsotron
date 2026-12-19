@@ -18,6 +18,8 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
       'pause-screen',
       'end-screen',
       'scores-screen',
+      'quest-screen',
+      'unlocks-screen',
     ]);
 
     const hudSrc = readFileSync(resolve('src/ui/HudController.ts'), 'utf-8');
@@ -27,6 +29,15 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
     expect(hudSrc).toContain('this.pauseEl');
     expect(hudSrc).toContain('this.endEl');
     expect(hudSrc).toContain('this.scoresEl');
+    expect(hudSrc).toContain('this.questEl');
+    expect(hudSrc).toContain('this.unlocksEl');
+
+    expect(html).toContain('id="btn-perk-ready"');
+    expect(html).toContain('id="pause-unlocks"');
+    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
+    expect(inputSrc).toContain('openPerkMenu');
+    const simSrc = readFileSync(resolve('src/sim/GameSim.ts'), 'utf-8');
+    expect(simSrc).toContain('openPerkMenu()');
 
     const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
     expect(mainSrc).toContain('menuNav.update(');

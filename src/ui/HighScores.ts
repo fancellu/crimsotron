@@ -1,7 +1,7 @@
-import type { GameMode } from '../sim/types';
+export type ScoreMode = keyof HighScoreBoard;
 
 export interface HighScoreEntry {
-  mode: GameMode;
+  mode: ScoreMode;
   score: number; // Campaign/Survival = points, Rush = centiseconds (or ms)
   duration: number; // seconds
   level: number;
@@ -67,7 +67,7 @@ export class HighScoreStore {
     return this.board;
   }
 
-  public getModeScores(mode: GameMode): HighScoreEntry[] {
+  public getModeScores(mode: ScoreMode): HighScoreEntry[] {
     return this.board[mode];
   }
 

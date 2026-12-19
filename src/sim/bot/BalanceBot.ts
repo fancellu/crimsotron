@@ -132,6 +132,12 @@ export class BalanceBot {
       return input;
     }
 
+    // Open banked perk menu when perks are waiting (Crimsonland-style non-blocking perks)
+    if (sim.phase === 'playing' && !sim.perksDisabled && sim.player.pendingPerks > 0) {
+      input.openPerkMenu = true;
+      return input;
+    }
+
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) {
       this.thinkTimer = this.profile.thinkInterval;

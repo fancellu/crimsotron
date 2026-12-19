@@ -50,21 +50,21 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     damageType: 'bullet',
     tier: 1,
     unlockLevel: 1,
-    fireRate: 4.6,
-    damage: 20,
-    clipSize: 16,
-    reloadTime: 0.72,
-    spread: 0.045,
-    projectileSpeed: 760,
+    fireRate: 1.85,
+    damage: 38,
+    clipSize: 12,
+    reloadTime: 1.25,
+    spread: 0.035,
+    projectileSpeed: 880,
     projectileLife: 1.0,
     pellets: 1,
     pierce: 0,
-    knockback: 95,
-    recoil: 1.2,
+    knockback: 145,
+    recoil: 2.6,
     size: 4,
     color: '#ffe875',
     special: 'none',
-    description: 'Reliable starter sidearm. Always available as fallback.',
+    description: 'Deliberate, heavy-hitting sidearm. Make every shot count.',
     dropWeight: 0,
     botScore: 10,
   },
@@ -75,10 +75,10 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     damageType: 'bullet',
     tier: 2,
     unlockLevel: 1,
-    fireRate: 1.85,
-    damage: 14,
+    fireRate: 1.45,
+    damage: 16,
     clipSize: 8,
-    reloadTime: 1.1,
+    reloadTime: 1.45,
     spread: 0.34,
     projectileSpeed: 690,
     projectileLife: 0.55,
@@ -472,7 +472,15 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
 
 export const ALL_WEAPON_IDS: readonly WeaponId[] = Object.keys(WEAPON_DEFS) as WeaponId[];
 
-export function getUnlockedWeapons(level: number): WeaponDef[] {
+export function getUnlockedWeapons(
+  level: number,
+  allowedWeapons?: ReadonlySet<WeaponId>
+): WeaponDef[] {
+  if (allowedWeapons) {
+    return ALL_WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter(
+      (w) => allowedWeapons.has(w.id) && w.dropWeight > 0
+    );
+  }
   return ALL_WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter(
     (w) => w.unlockLevel <= level && w.dropWeight > 0
   );

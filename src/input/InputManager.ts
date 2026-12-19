@@ -51,6 +51,7 @@ export class InputManager {
   private pendingDash = false;
   private pendingSwap = false;
   private pendingPerkChoice: number | null = null;
+  private pendingOpenPerk = false;
 
   // Menu-only edge-triggered queues
   private pendingMenuNavX: -1 | 0 | 1 = 0;
@@ -115,6 +116,7 @@ export class InputManager {
     this.pendingReload = false;
     this.pendingWeaponSlot = null;
     this.pendingPerkChoice = null;
+    this.pendingOpenPerk = false;
     this.pendingMenuConfirm = false;
     this.pendingMenuCancel = false;
     this.pendingMenuDigit = null;
@@ -126,6 +128,10 @@ export class InputManager {
 
   public queuePerkChoice(idx: number): void {
     this.pendingPerkChoice = idx;
+  }
+
+  public queueOpenPerk(): void {
+    this.pendingOpenPerk = true;
   }
 
   public clearMenuQueues(): void {
@@ -201,7 +207,10 @@ export class InputManager {
     else if (code === 'ArrowRight' || code === 'KeyD') this.pendingMenuNavX = 1;
     else if (code === 'ArrowUp' || code === 'KeyW') this.pendingMenuNavY = -1;
     else if (code === 'ArrowDown' || code === 'KeyS') this.pendingMenuNavY = 1;
-    else if (code === 'Tab') this.pendingMenuNavY = e.shiftKey ? -1 : 1;
+    else if (code === 'Tab') {
+      this.pendingMenuNavY = e.shiftKey ? -1 : 1;
+      this.pendingOpenPerk = true;
+    }
     else if (code === 'Enter' || code === 'Space' || code === 'NumpadEnter') this.pendingMenuConfirm = true;
 
     if (code === 'Escape' || code === 'KeyP') {
@@ -341,6 +350,7 @@ export class InputManager {
     this.pendingDash = false;
     this.pendingSwap = false;
     this.pendingPerkChoice = null;
+    this.pendingOpenPerk = false;
 
     const gp = this.readGamepad();
     if (gp) {
@@ -422,6 +432,7 @@ export class InputManager {
     out.weaponSlot = this.pendingWeaponSlot;
     out.pickupInteract = this.pendingSwap;
     out.perkChoice = this.pendingPerkChoice;
+    out.openPerkMenu = this.pendingOpenPerk && this.postMenuGrace <= 0;
 
     // 2. Gamepad twin-stick polling
     const gp = this.readGamepad();
@@ -473,6 +484,7 @@ export class InputManager {
         out.pickupInteract = true;
       } // X
       if (justPressed(1)) out.dropWeapon = true; // B
+      if (justPressed(8) && this.postMenuGrace <= 0) out.openPerkMenu = true; // Select / View / Back
       if (justPressed(9)) this.callbacks.onPauseToggle(); // Start
 
       this.prevGpButtons = gp.buttons.map((b) => b.pressed);
@@ -523,6 +535,7 @@ export class InputManager {
     this.pendingDash = false;
     this.pendingSwap = false;
     this.pendingPerkChoice = null;
+    this.pendingOpenPerk = false;
 
     return out;
   }

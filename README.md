@@ -26,10 +26,10 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 - **8 Damage Types & 4 Elemental Synergies**:
   - `Bullet`, `Fire`, `Laser`, `Acid`, `EMP`, `Time-Slow`, `Poison`, `Lightning`
   - Combos: **Fire + Poison** (*Toxic Blast*), **Acid + Lightning** (*Electrolysis*), **EMP + Laser** (*Shatter Beam*), **Time-Slow + Bullet** (*Execution*)
-- **17 Unlockable & Droppable Weapons**: Carry up to 3 weapons, swap on the fly, drop weapons onto the arena (`G` / `Q` / `B`), or weaponize drops as elemental grenades with the **Volatile Toss** perk. Includes *Shrinkifier 5K*, *Splitter Gun*, *Seeker Swarm*, and snowballing *Helios Rail*.
-- **31 Perks**: Crimsonland-style level-up perk cards shaping your build (e.g., *Pyromaniac*, *Toxic Avenger*, *High Voltage*, *Chrono Mastery*, *Hot Swap*, *Shepherd*, *Volatile Toss*, *Ion Nova*, *Radioactive*, *Plaguebearer*, *Evil Eyes*, *Pyrokinetic*, *Long Dist. Runner*, *Mr. Melee*, *Man Bomb*).
+- **17 Unlockable & Droppable Weapons**: Start with 3 kinetic classics (*Pulse Pistol*, *Scattergun*, *Rapid SMG*) and unlock the remaining 14 elemental & weird weapons (*Prism Laser*, *Dragonbreath*, *Shrinkifier 5K*, *Splitter Gun*, *Seeker Swarm*, *Helios Rail*, *Stormcaster*, etc.) by clearing **Quests**. Carry up to 3 weapons, swap on the fly, drop weapons onto the arena (`G` / `Q` / `B`), or weaponize drops as elemental grenades with **Volatile Toss**.
+- **31 Perks (Banked, Non-Blocking!)**: Start with 15 core perks and unlock 16 elemental & rule-bending perks via **Quests**. Leveling up never interrupts combat — picks stack up and show a top-right **`YOU HAVE A PERK · [TAB]`** / **`[SELECT]`** button so you choose when to open them (or press `ESC`/`B` to defer without losing or rerolling choices).
 - **Robotron & Llamatron Chaos**: Rescue waving humans and cyber-llamas for escalating combo multipliers before Brains mutate them into Progs!
-- **3 Game Modes + Persistent High Scores**: **Campaign** (10 handcrafted sectors & bosses), **Survival** (continuous escalating Crimsonland arena with milestone waves), and **Rush** (endless-ammo rifle, zero perks, timed survival) with a keyboard/controller-navigable `localStorage` High Scores table.
+- **4 Game Modes + Persistent High Scores**: **Quest Mode** (30 handcrafted quests across 3 tiers that permanently unlock weapons & perks, with early wave acceleration and time bonuses), **Campaign** (10 sectors & bosses), **Survival** (continuous escalating Crimsonland arena with milestone waves), and **Rush** (endless-ammo rifle, zero perks, timed survival) with a keyboard/controller-navigable `localStorage` High Scores table and Sandbox Unlock toggle.
 - **Procedural Software Audio**: WebAudio synthesizer with distinct voices for all 8 damage types, explosions, combo chimes, synth llama bleats, and an adaptive lookahead synthwave/chiptune music sequencer that slows down during Time-Slow.
 - **Live Bot Demo & Headless BalanceBot**: Watch the AI play live from the title screen (`F8` to toggle anytime), or run `npm run balance` to execute multi-profile simulations and invariant checks.
 - **Full Keyboard & Controller Dialog Invariant**: Every overlay/dialog (Title, Perk Picker, Pause/Settings, Victory/Game Over) is 100% navigable and actionable with either Keyboard or Controller (with live context-aware `[E]`/`[X]`/`[LB]`/`[RB]`/`[B]` prompts and visible on-screen owned-perk badges).
@@ -49,7 +49,7 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 | **Swap Crate** | `E` | `X` (near crate) | `SWAP` Button |
 | **Select Weapon** | `1` `2` `3` (or Numpad) / Mouse Wheel | `LB` / `RB` / `D-Pad ◀ ▶` / `Y` | Tap Weapon Slot |
 | **Menus / Dialogs** | `Arrows` / `WASD` / `Tab` + `Enter` / `Space` (`Esc` back) | `L-Stick` / `D-Pad` + `A` confirm (`B` / `Start` back) | Tap Buttons |
-| **Pick Perk** | `1`–`4` / `Arrows` + `Enter` / Click | `D-Pad` / `L-Stick` + `A` | Tap Perk Card |
+| **Pick / Bank Perks** | `TAB` to open · `1`–`4` / `Arrows` + `Enter` (`Esc` defer) | `SELECT` to open · `D-Pad` / `L-Stick` + `A` (`B` defer) | Tap Top-Right Badge / Perk Card |
 | **Pause** | `P` / `Esc` | `Start` | Pause Button |
 | **Mute / CRT / Bot** | `M` / `F2` / `F8` | — | Pause Menu Settings |
 

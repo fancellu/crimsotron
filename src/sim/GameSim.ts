@@ -2,6 +2,7 @@ import { DAMAGE_TYPE_DEFS, SYNERGY_DEFS, getTypeTagMultiplier } from './data/dam
 import { ENEMY_DEFS } from './data/enemies';
 import { getLevelDef, type LevelDef } from './data/levels';
 import { PERK_DEFS, rollPerkChoices } from './data/perks';
+import { QUESTS, getQuestById, type QuestDef } from './data/quests';
 import { WEAPON_DEFS, getUnlockedWeapons } from './data/weapons';
 import { createRng, type Rng } from './rng';
 import {
@@ -70,11 +71,18 @@ function pointToSegDistSq(
   return distSq(px, py, ax + abx * t, ay + aby * t);
 }
 
+export function xpRequiredForNextLevel(xpLevel: number): number {
+  return Math.round(220 + 140 * Math.pow(Math.max(1, xpLevel), 1.65));
+}
+
 export class GameSim {
   public readonly rng: Rng;
   public readonly mode: GameMode;
   public readonly perksDisabled: boolean;
   public readonly pistolOnly: boolean;
+  public readonly questDef: QuestDef | null = null;
+  public readonly unlockedWeapons: ReadonlySet<WeaponId> | null = null;
+  public readonly unlockedPerks: ReadonlySet<PerkId> | null = null;
 
   public phase: GamePhase = 'playing';
   public levelNumber: number;
@@ -109,14 +117,36 @@ export class GameSim {
   private endlessSurvivorTimer = 14;
   private milestoneL5Spawned = false;
   private milestoneL9Spawned = false;
+  private questIdleClearTimer = 0;
 
   constructor(config: GameSimConfig) {
     this.rng = createRng(config.seed);
     this.mode = config.mode ?? 'campaign';
     this.perksDisabled = config.perksDisabled ?? this.mode === 'rush';
     this.pistolOnly = config.pistolOnly ?? false;
-    this.levelNumber = config.startLevel ?? 1;
-    this.levelDef = getLevelDef(this.levelNumber);
+    this.unlockedWeapons = config.unlockedWeapons ?? null;
+    this.unlockedPerks = config.unlockedPerks ?? null;
+
+    if (this.mode === 'quest') {
+      const q = getQuestById(config.questId ?? '1.1') ?? QUESTS[0]!;
+      this.questDef = q;
+      this.levelNumber = q.index + 1;
+      this.levelDef = {
+        level: q.index + 1,
+        name: q.title,
+        subtitle: q.subtitle,
+        themeIndex: q.themeIndex,
+        isBoss: q.groups.some((g) => g.enemy === 'boss_overseer' || g.enemy === 'boss_omegatron'),
+        hpScale: q.hpScale,
+        speedScale: q.speedScale,
+        survivors: q.survivors,
+        llamas: q.llamas,
+        groups: [...q.groups],
+      };
+    } else {
+      this.levelNumber = config.startLevel ?? 1;
+      this.levelDef = getLevelDef(this.levelNumber);
+    }
 
     this.player = this.createInitialPlayer();
     if (this.mode === 'rush') {
@@ -125,8 +155,15 @@ export class GameSim {
       rushRifle.clip = 999;
       this.player.slots = [rushRifle, null, null];
       this.player.activeSlot = 0;
+    } else if (this.mode === 'quest' && this.questDef) {
+      const startGun = this.makeWeaponSlot(this.questDef.startWeapon);
+      this.player.slots = [startGun, null, null];
+      this.player.activeSlot = 0;
     }
     this.telemetry = this.createTelemetry(config.seed);
+    if (this.questDef) {
+      this.telemetry.questId = this.questDef.id;
+    }
     this.currentLevelStats = this.createLevelStats(this.levelNumber);
 
     this.startLevel(this.levelNumber, true);
@@ -147,7 +184,7 @@ export class GameSim {
       shield: 0,
       maxShield: 60,
       xp: 0,
-      nextXp: 85,
+      nextXp: xpRequiredForNextLevel(1),
       xpLevel: 1,
       score: 0,
       pendingPerks: 0,
@@ -245,12 +282,12 @@ export class GameSim {
   }
 
   private computeMaxClip(baseClip: number): number {
-    const mult = 1 + this.perkLevel('extended_mags') * 0.35;
+    const mult = 1 + this.perkLevel('extended_mags') * 0.25;
     return Math.max(1, Math.round(baseClip * mult));
   }
 
   private computeReloadTime(baseReload: number): number {
-    const mult = Math.pow(0.76, this.perkLevel('fast_loader'));
+    const mult = Math.pow(0.72, this.perkLevel('fast_loader'));
     return Math.max(0.22, baseReload * mult);
   }
 
@@ -285,13 +322,30 @@ export class GameSim {
   }
 
   private startLevel(levelNum: number, initial = false): void {
-    this.levelNumber = levelNum;
-    this.levelDef = getLevelDef(levelNum);
+    if (this.mode === 'quest' && this.questDef) {
+      this.levelNumber = this.questDef.index + 1;
+      this.levelDef = {
+        level: this.levelNumber,
+        name: this.questDef.title,
+        subtitle: this.questDef.subtitle,
+        themeIndex: this.questDef.themeIndex,
+        isBoss: this.questDef.groups.some((g) => g.enemy === 'boss_overseer' || g.enemy === 'boss_omegatron'),
+        hpScale: this.questDef.hpScale,
+        speedScale: this.questDef.speedScale,
+        survivors: this.questDef.survivors,
+        llamas: this.questDef.llamas,
+        groups: [...this.questDef.groups],
+      };
+    } else {
+      this.levelNumber = levelNum;
+      this.levelDef = getLevelDef(levelNum);
+    }
     this.levelTime = 0;
     this.lastProgressTime = 0;
+    this.questIdleClearTimer = 0;
     this.bossSupplyTimer = this.levelDef.bossSupplyInterval ?? 10;
-    this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, levelNum);
-    this.currentLevelStats = this.createLevelStats(levelNum);
+    this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, this.levelNumber);
+    this.currentLevelStats = this.createLevelStats(this.levelNumber);
 
     if (!initial) {
       // Small breather heal on advancing sectors
@@ -306,8 +360,8 @@ export class GameSim {
     this.enemies = [];
     this.survivors = [];
 
-    // Populate spawn queue (Campaign only; Survival & Rush use continuous escalating spawners)
-    if (this.mode === 'campaign') {
+    // Populate spawn queue (Campaign & Quest; Survival & Rush use continuous escalating spawners)
+    if (this.mode === 'campaign' || this.mode === 'quest') {
       this.spawns = this.levelDef.groups.map((g) => ({
         enemy: g.enemy,
         count: g.count,
@@ -331,16 +385,25 @@ export class GameSim {
         this.spawnSurvivor('llama');
       }
 
-      // Spawn guaranteed intro weapon drop (unless pistolOnly)
-      if (this.levelDef.starterWeaponDrop && !this.pistolOnly) {
+      // Free starter weapon drop: only on full-pool sandbox/bot runs OR Campaign Sector 1
+      const allowFreeDrop =
+        this.mode === 'campaign' &&
+        !this.pistolOnly &&
+        this.levelDef.starterWeaponDrop !== undefined &&
+        (this.unlockedWeapons === null || levelNum === 1);
+      if (allowFreeDrop && this.levelDef.starterWeaponDrop) {
+        const dropId =
+          this.unlockedWeapons && !this.unlockedWeapons.has(this.levelDef.starterWeaponDrop)
+            ? 'scattergun'
+            : this.levelDef.starterWeaponDrop;
         const angle = this.rng.range(0, Math.PI * 2);
         const dist = this.rng.range(110, 175);
         const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
         const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
-        this.spawnWeaponPickup(this.levelDef.starterWeaponDrop, wx, wy, 0);
+        this.spawnWeaponPickup(dropId, wx, wy, 0);
       }
 
-      if (this.levelDef.spawnMedkit) {
+      if (this.levelDef.spawnMedkit && this.mode !== 'quest') {
         const angle = this.rng.range(0, Math.PI * 2);
         const dist = this.rng.range(140, 220);
         const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
@@ -404,6 +467,11 @@ export class GameSim {
       return this.events;
     }
 
+    // Player voluntarily opens banked perk menu (Crimsonland-style non-blocking perks)
+    if (this.phase === 'playing' && input.openPerkMenu && this.openPerkMenu()) {
+      return this.events;
+    }
+
     this.time += dt;
     this.levelTime += dt;
     this.telemetry.duration += dt;
@@ -452,9 +520,9 @@ export class GameSim {
       }
     }
 
-    // Check if level cleared (Campaign only; Survival & Rush run endlessly!)
+    // Check if level / quest cleared (Campaign & Quest; Survival & Rush run endlessly!)
     if (
-      this.mode === 'campaign' &&
+      (this.mode === 'campaign' || this.mode === 'quest') &&
       this.phase === 'playing' &&
       this.allSpawnsDone() &&
       this.enemies.every((e) => e.type === 'electrode')
@@ -467,22 +535,34 @@ export class GameSim {
       this.finishLevel();
     }
 
-    // Open perk prompt cleanly once alive and queued
-    if (
-      this.phase === 'playing' &&
-      !this.perksDisabled &&
-      this.player.pendingPerks > 0
-    ) {
-      this.player.perkChoices = rollPerkChoices(this.player, this.rng, 4);
-      if (this.player.perkChoices.length > 0) {
-        this.phase = 'awaiting_perk';
-      } else {
-        this.player.pendingPerks = 0;
-      }
-    }
-
     this.telemetry.score = this.player.score;
     return this.events;
+  }
+
+  public openPerkMenu(): boolean {
+    if (this.phase !== 'playing' || this.perksDisabled || this.player.pendingPerks <= 0) {
+      return false;
+    }
+    if (this.player.perkChoices.length === 0) {
+      this.player.perkChoices = rollPerkChoices(
+        this.player,
+        this.rng,
+        4,
+        this.unlockedPerks ?? undefined
+      );
+    }
+    if (this.player.perkChoices.length === 0) {
+      this.player.pendingPerks = 0;
+      return false;
+    }
+    this.phase = 'awaiting_perk';
+    return true;
+  }
+
+  public closePerkMenu(): void {
+    if (this.phase === 'awaiting_perk') {
+      this.phase = 'playing';
+    }
   }
 
   private allSpawnsDone(): boolean {
@@ -504,6 +584,18 @@ export class GameSim {
     this.projectiles = this.projectiles.filter((pr) => pr.owner === 'player');
     this.emit({ type: 'level_clear', level: this.levelNumber });
 
+    if (this.mode === 'quest') {
+      const timeBonus = this.player.pendingPerks * 1.0 + this.player.rescueCount * 0.5;
+      const finalTime = Math.max(0.5, this.levelTime - timeBonus);
+      this.telemetry.questTimeBonus = timeBonus;
+      this.telemetry.questFinalTime = finalTime;
+      this.telemetry.outcome = 'victory';
+      this.telemetry.score = this.player.score;
+      this.phase = 'victory';
+      this.emit({ type: 'victory', score: this.player.score });
+      return;
+    }
+
     if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
       this.phase = 'victory';
       this.telemetry.outcome = 'victory';
@@ -512,10 +604,10 @@ export class GameSim {
     } else {
       this.phase = 'level_clear';
       this.levelClearTimer = LEVEL_CLEAR_DURATION;
-      // Reward supply drop on level clear
-      if (!this.pistolOnly && this.levelNumber < CAMPAIGN_LEVELS) {
-        const nextUnlock = getUnlockedWeapons(this.levelNumber + 1).filter(
-          (w) => w.unlockLevel === this.levelNumber + 1
+      // Reward supply drop on boss clear or full-pool sandbox/bot runs
+      if (!this.pistolOnly && (this.levelDef.isBoss || this.unlockedWeapons === null) && this.levelNumber < CAMPAIGN_LEVELS) {
+        const nextUnlock = getUnlockedWeapons(this.levelNumber + 1, this.unlockedWeapons ?? undefined).filter(
+          (w) => this.unlockedWeapons !== null || w.unlockLevel === this.levelNumber + 1
         );
         const dropId =
           nextUnlock.length > 0 ? this.rng.pick(nextUnlock).id : this.rollWeaponDrop();
@@ -599,7 +691,7 @@ export class GameSim {
 
     const regen = this.perkLevel('regeneration');
     if (regen > 0 && p.hp > 0 && p.hp < p.maxHp) {
-      p.regenAccum += regen * 2.2 * dt;
+      p.regenAccum += regen * 1.2 * dt;
       if (p.regenAccum >= 1) {
         const add = Math.floor(p.regenAccum);
         p.regenAccum -= add;
@@ -639,7 +731,7 @@ export class GameSim {
       p.dashDirX = dx / dLen;
       p.dashDirY = dy / dLen;
       p.dashTimer = 0.17;
-      const cdMult = Math.pow(0.75, this.perkLevel('dodger'));
+      const cdMult = Math.pow(0.82, this.perkLevel('dodger'));
       p.dashCooldown = 1.1 * cdMult;
       p.invulnTimer = Math.max(p.invulnTimer, 0.24);
       this.emit({ type: 'dash', x: p.x, y: p.y, dx: p.dashDirX, dy: p.dashDirY });
@@ -649,9 +741,9 @@ export class GameSim {
       }
     }
 
-    const baseSpeed = 248;
+    const baseSpeed = 215;
     const speedMult =
-      (1 + this.perkLevel('dodger') * 0.12) *
+      (1 + this.perkLevel('dodger') * 0.08) *
       (1 + this.perkLevel('long_distance_runner') * 0.35 * p.runMomentum) *
       (p.overdriveTimer > 0 ? 1.28 : 1) *
       (p.shepherdTimer > 0 ? 1.2 : 1) *
@@ -895,8 +987,8 @@ export class GameSim {
 
   private getGlobalDamageMult(): number {
     return (
-      (1 + this.perkLevel('bloody_mess') * 0.18) *
-      (1 + this.perkLevel('glass_cannon') * 0.4) *
+      (1 + this.perkLevel('bloody_mess') * 0.12) *
+      (1 + this.perkLevel('glass_cannon') * 0.3) *
       (this.player.overdriveTimer > 0 ? 1.25 : 1) *
       (this.player.shepherdTimer > 0 ? 1.18 : 1)
     );
@@ -908,7 +1000,8 @@ export class GameSim {
     const effectiveType: DamageType = p.fireBulletsTimer > 0 ? 'fire' : def.damageType;
 
     const rofMult =
-      (1 + this.perkLevel('trigger_happy') * 0.22) *
+      (1 + this.perkLevel('trigger_happy') * 0.14) *
+      (this.perkLevel('sharpshooter') > 0 ? 0.95 : 1) *
       (p.overdriveTimer > 0 ? 1.38 : 1) *
       (p.hotSwapTimer > 0 ? 1.25 : 1);
     slot.fireCooldown = 1 / (def.fireRate * rofMult);
@@ -934,7 +1027,7 @@ export class GameSim {
     });
 
     if (def.special === 'chain_lightning') {
-      this.fireChainLightning(muzzleX, muzzleY, p.aimAngle, baseDamage, 4 + this.perkLevel('high_voltage') * 2);
+      this.fireChainLightning(muzzleX, muzzleY, p.aimAngle, baseDamage, 4 + this.perkLevel('high_voltage'));
     } else if (def.special === 'rail_beam') {
       this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, def.color, def.knockback);
     } else {
@@ -971,7 +1064,7 @@ export class GameSim {
               : def.special === 'seeker'
                 ? 52
                 : def.special === 'emp_orb'
-                  ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.4)
+                  ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.3)
                   : undefined,
           leaveHazard:
             def.special === 'acid_puddle'
@@ -1089,7 +1182,7 @@ export class GameSim {
       return;
     }
 
-    const bonusMult = 1 + this.perkLevel('high_voltage') * 0.3;
+    const bonusMult = 1 + this.perkLevel('high_voltage') * 0.2;
     let cx = mx;
     let cy = my;
     let dmg = damage * bonusMult;
@@ -1243,9 +1336,9 @@ export class GameSim {
     }
 
     if (this.mode === 'survival') {
-      // Escalating continuous survival spawn rate
+      // Escalating continuous survival spawn rate (deliberate start, ramping into chaos)
       this.endlessSpawnTimer -= dt;
-      const gap = Math.max(0.11, 0.65 - this.time * 0.0025);
+      const gap = Math.max(0.14, 0.78 - this.time * 0.0025);
       if (this.endlessSpawnTimer <= 0 && this.enemies.length < MAX_ENEMIES) {
         this.endlessSpawnTimer = gap;
         const pLvl = this.player.xpLevel;
@@ -1273,7 +1366,8 @@ export class GameSim {
                         ? 'splitter'
                         : 'brain';
         }
-        this.spawnEnemy(enemyType, 'any');
+        const spawned = this.spawnEnemy(enemyType, 'any');
+        spawned.speed = ENEMY_DEFS[enemyType].speed * (0.85 + Math.min(0.45, this.time * 0.0025));
         this.lastProgressTime = this.levelTime;
       }
 
@@ -1312,6 +1406,27 @@ export class GameSim {
           s.timer = 0.25;
         }
       }
+    }
+
+    // Crimsonland-style Quest early wave acceleration when arena is cleared
+    if (this.mode === 'quest' && this.enemies.length === 0 && this.levelTime >= 1.5 && !this.allSpawnsDone()) {
+      this.questIdleClearTimer += dt;
+      if (this.questIdleClearTimer >= 2.0) {
+        let minDelay = Infinity;
+        for (const s of this.spawns) {
+          if (s.spawned < s.count && s.timer > 0 && s.timer < minDelay) {
+            minDelay = s.timer;
+          }
+        }
+        if (Number.isFinite(minDelay) && minDelay > 0) {
+          for (const s of this.spawns) {
+            if (s.spawned < s.count) s.timer = Math.max(0, s.timer - minDelay);
+          }
+        }
+        this.questIdleClearTimer = 0;
+      }
+    } else {
+      this.questIdleClearTimer = 0;
     }
   }
 
@@ -1562,12 +1677,12 @@ export class GameSim {
       p.radioactiveTimer -= dt;
       if (p.radioactiveTimer <= 0) {
         p.radioactiveTimer = 0.33;
-        const radius = 115;
+        const radius = 95;
         for (const e of [...this.enemies]) {
           if (e.hp <= 0) continue;
           const d = Math.hypot(e.x - p.x, e.y - p.y);
           if (d <= radius + e.radius) {
-            const dmg = Math.max(4, (radius - d) * 0.24) * radLvl;
+            const dmg = Math.max(3, (radius - d) * 0.18) * radLvl;
             this.damageEnemy(e, dmg, 'poison', 0, 0, true);
           }
         }
@@ -1604,8 +1719,8 @@ export class GameSim {
     if (hasPyro && aimed) {
       p.pyrokineticTimer -= dt;
       if (p.pyrokineticTimer <= 0) {
-        p.pyrokineticTimer = 0.55;
-        const dmg = 26 * this.perkLevel('pyrokinetic') * (1 + this.perkLevel('pyromaniac') * 0.35);
+        p.pyrokineticTimer = 0.65;
+        const dmg = 26 * this.perkLevel('pyrokinetic') * (1 + this.perkLevel('pyromaniac') * 0.25);
         this.damageEnemy(aimed, dmg, 'fire', 0, 0, false);
         this.spawnHazard('fire', aimed.x, aimed.y, 34, 1.4, 22, 'player');
       }
@@ -1854,7 +1969,7 @@ export class GameSim {
       if (hitWall || pr.life <= 0) {
         this.projectiles.splice(i, 1);
         if (pr.isStormOrb && pr.owner === 'player') {
-          this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.4), pr.damage * 1.6);
+          this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.3), pr.damage * 1.6);
         } else if (pr.explodeRadius && pr.owner === 'player') {
           this.triggerProjectileExplosion(pr);
         } else if (pr.leaveHazard === 'timeslow' && pr.owner === 'player') {
@@ -1946,7 +2061,7 @@ export class GameSim {
           }
 
           if (pr.leaveHazard === 'acid') {
-            this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.4), 'player');
+            this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.25), 'player');
           } else if (pr.leaveHazard === 'timeslow') {
             this.spawnHazard('timeslow', e.x, e.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
           }
@@ -1980,7 +2095,7 @@ export class GameSim {
         const pts = this.buildArcPoints(pr.x, pr.y, e.x, e.y, 4);
         this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.14, maxLife: 0.14 });
         this.emit({ type: 'lightning', points: pts, color });
-        this.damageEnemy(e, pr.damage * (1 + this.perkLevel('high_voltage') * 0.28), 'lightning', 0, 0);
+        this.damageEnemy(e, pr.damage * (1 + this.perkLevel('high_voltage') * 0.2), 'lightning', 0, 0);
         count++;
       }
     }
@@ -1990,7 +2105,7 @@ export class GameSim {
     this.spawnShockwave(x, y, radius, 0.032, DAMAGE_TYPE_DEFS.emp.color, true);
     this.emit({ type: 'explosion', x, y, radius, damageType: 'emp' });
     const r2 = radius * radius;
-    const stunBonus = 1 + this.perkLevel('emp_overcharge') * 0.4;
+    const stunBonus = 1 + this.perkLevel('emp_overcharge') * 0.3;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       if (i >= this.enemies.length) continue;
       const e = this.enemies[i]!;
@@ -2022,10 +2137,10 @@ export class GameSim {
     }
     if (pr.leaveHazard === 'fire') {
       const pyro = this.perkLevel('pyromaniac');
-      this.spawnHazard('fire', pr.x, pr.y, r * 0.72, 3.6 + pyro * 1.1, 34 * (1 + pyro * 0.35), 'player');
+      this.spawnHazard('fire', pr.x, pr.y, r * 0.72, 3.6 + pyro * 1.1, 34 * (1 + pyro * 0.25), 'player');
     } else if (pr.leaveHazard === 'acid') {
       const tox = this.perkLevel('toxic_avenger');
-      this.spawnHazard('acid', pr.x, pr.y, r * 0.7, 3.8, 24 * (1 + tox * 0.4), 'player');
+      this.spawnHazard('acid', pr.x, pr.y, r * 0.7, 3.8, 24 * (1 + tox * 0.25), 'player');
     }
   }
 
@@ -2048,14 +2163,13 @@ export class GameSim {
     }
 
     // Elemental perks
-    if (damageType === 'fire') dmg *= 1 + this.perkLevel('pyromaniac') * 0.35;
-    if (damageType === 'poison' || damageType === 'acid') dmg *= 1 + this.perkLevel('toxic_avenger') * 0.4;
-    if (damageType === 'bullet') dmg *= 1 + this.perkLevel('sharpshooter') * 0.2;
+    if (damageType === 'fire') dmg *= 1 + this.perkLevel('pyromaniac') * 0.25;
+    if (damageType === 'poison' || damageType === 'acid') dmg *= 1 + this.perkLevel('toxic_avenger') * 0.25;
 
     // Crit check (bullets + sniper synergies)
     let isCrit = false;
     if (!isDot && damageType === 'bullet') {
-      const critChance = 0.08 + this.perkLevel('sharpshooter') * 0.15;
+      const critChance = 0.08 + this.perkLevel('sharpshooter') * 0.12;
       if (this.rng.chance(critChance)) {
         isCrit = true;
         dmg *= 1.75;
@@ -2064,7 +2178,7 @@ export class GameSim {
 
     // Elemental Synergy Combos (only on direct hits to avoid infinite DoT loops)
     if (!isDot) {
-      const catalystMult = 1 + this.perkLevel('elemental_catalyst') * 0.4;
+      const catalystMult = 1 + this.perkLevel('elemental_catalyst') * 0.3;
       if (damageType === 'fire' && e.poisonTimer > 0 && e.poisonStacks > 0) {
         this.triggerSynergy(e, 'toxic_blast', 42 * e.poisonStacks * catalystMult);
         e.poisonStacks = 0;
@@ -2090,7 +2204,7 @@ export class GameSim {
         case 'fire': {
           const pyro = this.perkLevel('pyromaniac');
           e.burnTimer = Math.max(e.burnTimer, 3.0 + pyro * 0.9);
-          e.burnDps = Math.max(e.burnDps, 18 * (1 + pyro * 0.35));
+          e.burnDps = Math.max(e.burnDps, 18 * (1 + pyro * 0.25));
           break;
         }
         case 'acid': {
@@ -2103,7 +2217,7 @@ export class GameSim {
           break;
         }
         case 'emp': {
-          const stun = (e.tags.includes('boss') ? 0.85 : 1.75) * (1 + this.perkLevel('emp_overcharge') * 0.4);
+          const stun = (e.tags.includes('boss') ? 0.85 : 1.75) * (1 + this.perkLevel('emp_overcharge') * 0.3);
           e.empStunTimer = Math.max(e.empStunTimer, stun);
           break;
         }
@@ -2195,7 +2309,7 @@ export class GameSim {
     const vamp = this.perkLevel('vampiric');
     if (vamp > 0) {
       this.vampiricKillCounter++;
-      if (this.vampiricKillCounter >= 5) {
+      if (this.vampiricKillCounter >= 8) {
         this.vampiricKillCounter = 0;
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2 * vamp);
       }
@@ -2252,34 +2366,40 @@ export class GameSim {
     // XP drop
     this.spawnXpGem(e.x, e.y, e.xp);
 
-    // Weapon & power-up drop chances (Rush has ZERO drops; elites guarantee a drop!)
+    // Weapon & power-up drop chances (Rush has ZERO drops; tighter earned weapon economy!)
     if (this.mode === 'rush') {
       return;
     }
     const onlyHasPistol =
       this.player.slots.filter((s) => s !== null).length === 1 &&
       this.getActiveSlot().weaponId === 'pulse_pistol';
-    const wDropChance = this.levelNumber === 1 ? (onlyHasPistol ? 0.26 : 0.14) : this.levelNumber === 2 && onlyHasPistol ? 0.26 : 0.085;
+    const groundWeapons = this.pickups.filter((pk) => pk.kind === 'weapon').length;
+    const wDropChance =
+      onlyHasPistol && groundWeapons === 0
+        ? 0.24
+        : groundWeapons < 2
+          ? 0.055
+          : 0;
     if (isBoss) {
       this.spawnPowerup('medkit', e.x - 24, e.y);
-      if (!this.pistolOnly) {
+      if (!this.pistolOnly && groundWeapons < 2) {
         this.spawnWeaponPickup(this.rollWeaponDrop(), e.x + 24, e.y, 0);
       }
     } else if (e.variant) {
-      if (!this.pistolOnly && this.rng.chance(0.5)) {
+      if (!this.pistolOnly && groundWeapons < 2 && this.rng.chance(0.35)) {
         this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
       } else {
         this.spawnPowerup(this.rollPowerup(), e.x, e.y);
       }
-    } else if (!this.pistolOnly && this.rng.chance(wDropChance)) {
+    } else if (!this.pistolOnly && wDropChance > 0 && this.rng.chance(wDropChance)) {
       this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
-    } else if (this.rng.chance(0.08)) {
+    } else if (this.rng.chance(0.065)) {
       this.spawnPowerup(this.rollPowerup(), e.x, e.y);
     }
   }
 
   private rollWeaponDrop(): WeaponId {
-    const unlocked = getUnlockedWeapons(this.levelNumber);
+    const unlocked = getUnlockedWeapons(this.levelNumber, this.unlockedWeapons ?? undefined);
     if (unlocked.length === 0) return 'scattergun';
     let total = 0;
     for (const w of unlocked) total += w.dropWeight;
@@ -2292,21 +2412,29 @@ export class GameSim {
   }
 
   private rollPowerup(): PowerupId {
-    const needHeal = this.player.hp < this.player.maxHp * 0.65;
-    if (needHeal && this.rng.chance(0.45)) return 'medkit';
-    const roll = this.rng.next();
-    if (roll < 0.16) return 'medkit';
-    if (roll < 0.27) return 'overdrive';
-    if (roll < 0.37) return 'shield';
-    if (roll < 0.46) return 'fire_bullets';
-    if (roll < 0.55) return 'double_xp';
-    if (roll < 0.64) return 'emp_nuke';
-    if (roll < 0.72) return 'reflex_boost';
-    if (roll < 0.80) return 'freeze';
-    if (roll < 0.87) return 'fireblast';
-    if (roll < 0.93) return 'shock_chain';
-    if (roll < 0.985) return 'nuke';
-    return 'energizer';
+    const suppressed = this.questDef?.suppressPowerups;
+    const rollOne = (): PowerupId => {
+      const needHeal = this.player.hp < this.player.maxHp * 0.65;
+      if (needHeal && this.rng.chance(0.45)) return 'medkit';
+      const roll = this.rng.next();
+      if (roll < 0.16) return 'medkit';
+      if (roll < 0.27) return 'overdrive';
+      if (roll < 0.37) return 'shield';
+      if (roll < 0.46) return 'fire_bullets';
+      if (roll < 0.55) return 'double_xp';
+      if (roll < 0.64) return 'emp_nuke';
+      if (roll < 0.72) return 'reflex_boost';
+      if (roll < 0.80) return 'freeze';
+      if (roll < 0.87) return 'fireblast';
+      if (roll < 0.93) return 'shock_chain';
+      if (roll < 0.985) return 'nuke';
+      return 'energizer';
+    };
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidate = rollOne();
+      if (!suppressed || !suppressed.includes(candidate)) return candidate;
+    }
+    return 'overdrive';
   }
 
   private updateEnemies(dt: number): void {
@@ -2330,7 +2458,7 @@ export class GameSim {
       }
       if (e.poisonTimer > 0) {
         e.poisonTimer = Math.max(0, e.poisonTimer - dt);
-        const dps = (10 + e.poisonStacks * 9) * (1 + this.perkLevel('toxic_avenger') * 0.4);
+        const dps = (10 + e.poisonStacks * 9) * (1 + this.perkLevel('toxic_avenger') * 0.25);
         this.damageEnemy(e, dps * dt, 'poison', 0, 0, true);
         if (e.hp <= 0) continue;
         if (e.poisonTimer === 0) e.poisonStacks = 0;
@@ -2436,7 +2564,7 @@ export class GameSim {
           const d = Math.hypot(dx, dy) || 1;
           this.damageEnemy(
             e,
-            45 * this.perkLevel('mr_melee'),
+            30 * this.perkLevel('mr_melee'),
             'lightning',
             (dx / d) * 240,
             (dy / d) * 240
@@ -2549,8 +2677,8 @@ export class GameSim {
               damageType: e.type === 'enforcer' ? 'laser' : 'acid',
               x: e.x + Math.cos(aim + spread) * (e.radius + 6),
               y: e.y + Math.sin(aim + spread) * (e.radius + 6),
-              vx: Math.cos(aim + spread) * (e.type === 'enforcer' ? 290 : 235),
-              vy: Math.sin(aim + spread) * (e.type === 'enforcer' ? 290 : 235),
+              vx: Math.cos(aim + spread) * (e.type === 'enforcer' ? 245 : 195),
+              vy: Math.sin(aim + spread) * (e.type === 'enforcer' ? 245 : 195),
               radius: 5.5,
               damage: e.type === 'enforcer' ? 11 : 9,
               life: 3.4,
@@ -2577,8 +2705,8 @@ export class GameSim {
           e.vy *= 0.85;
           if (e.telegraphTimer <= 0) {
             e.dashTimer = 0.34;
-            e.dashVx = Math.cos(e.telegraphAngle) * 410;
-            e.dashVy = Math.sin(e.telegraphAngle) * 410;
+            e.dashVx = Math.cos(e.telegraphAngle) * 330;
+            e.dashVy = Math.sin(e.telegraphAngle) * 330;
           }
         } else {
           e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 6);
@@ -2695,8 +2823,8 @@ export class GameSim {
           damageType: 'laser',
           x: e.x + Math.cos(a) * (e.radius + 6),
           y: e.y + Math.sin(a) * (e.radius + 6),
-          vx: Math.cos(a) * 215,
-          vy: Math.sin(a) * 215,
+          vx: Math.cos(a) * 185,
+          vy: Math.sin(a) * 185,
           radius: 6,
           damage: 11,
           life: 4.5,
@@ -2725,8 +2853,8 @@ export class GameSim {
             damageType: 'emp',
             x: e.x + Math.cos(sa) * e.radius,
             y: e.y + Math.sin(sa) * e.radius,
-            vx: Math.cos(sa) * 320,
-            vy: Math.sin(sa) * 320,
+            vx: Math.cos(sa) * 275,
+            vy: Math.sin(sa) * 275,
             radius: 7,
             damage: 13,
             life: 3.5,
@@ -2761,8 +2889,8 @@ export class GameSim {
       e.vy *= 0.85;
       if (e.telegraphTimer <= 0) {
         e.dashTimer = 0.55;
-        e.dashVx = Math.cos(e.telegraphAngle) * 300;
-        e.dashVy = Math.sin(e.telegraphAngle) * 300;
+        e.dashVx = Math.cos(e.telegraphAngle) * 255;
+        e.dashVy = Math.sin(e.telegraphAngle) * 255;
       }
     } else {
       e.vx += (nx * e.speed * 0.75 - e.vx) * Math.min(1, dt * 3);
@@ -2783,8 +2911,8 @@ export class GameSim {
           damageType: 'fire',
           x: e.x + Math.cos(a) * (e.radius + 6),
           y: e.y + Math.sin(a) * (e.radius + 6),
-          vx: Math.cos(a) * 215,
-          vy: Math.sin(a) * 215,
+          vx: Math.cos(a) * 185,
+          vy: Math.sin(a) * 185,
           radius: 6,
           damage: 12,
           life: 4.5,
@@ -2817,7 +2945,7 @@ export class GameSim {
     const p = this.player;
     if (p.invulnTimer > 0 || p.hp <= 0) return;
 
-    const dmg = Math.max(1, Math.round(rawAmount * Math.pow(0.88, this.perkLevel('thick_skinned'))));
+    const dmg = Math.max(1, Math.round(rawAmount * Math.pow(0.82, this.perkLevel('thick_skinned'))));
     let shielded = false;
     let remaining = dmg;
     if (p.shield > 0) {
@@ -3148,12 +3276,13 @@ export class GameSim {
   public grantXp(amount: number): void {
     const p = this.player;
     const mult =
-      (1 + this.perkLevel('swift_learner') * 0.25) * (p.doubleXpTimer > 0 ? 2 : 1);
+      (1 + this.perkLevel('swift_learner') * 0.2 + this.perkLevel('bloody_mess') * 0.2) *
+      (p.doubleXpTimer > 0 ? 2 : 1);
     p.xp += amount * mult;
     while (p.xp >= p.nextXp) {
       p.xp -= p.nextXp;
       p.xpLevel++;
-      p.nextXp = Math.round(p.nextXp * 1.28 + 30);
+      p.nextXp = xpRequiredForNextLevel(p.xpLevel);
       if (!this.perksDisabled) {
         p.pendingPerks++;
       }
@@ -3171,10 +3300,10 @@ export class GameSim {
 
     // Immediate perk effects
     if (perkId === 'thick_skinned') {
-      p.maxHp += 35;
-      p.hp = Math.min(p.maxHp, p.hp + 35);
+      p.maxHp += 20;
+      p.hp = Math.min(p.maxHp, p.hp + 20);
     } else if (perkId === 'glass_cannon') {
-      p.maxHp = Math.max(30, p.maxHp - 15);
+      p.maxHp = Math.max(30, p.maxHp - 25);
       p.hp = Math.min(p.hp, p.maxHp);
     } else if (perkId === 'extended_mags') {
       for (const s of p.slots) {
@@ -3194,7 +3323,7 @@ export class GameSim {
     this.emit({ type: 'perk_pick', perkId });
 
     if (p.pendingPerks > 0) {
-      p.perkChoices = rollPerkChoices(p, this.rng, 4);
+      p.perkChoices = rollPerkChoices(p, this.rng, 4, this.unlockedPerks ?? undefined);
       if (p.perkChoices.length === 0) {
         p.pendingPerks = 0;
         this.phase = 'playing';

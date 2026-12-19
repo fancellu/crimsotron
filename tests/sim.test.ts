@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { GameSim } from '../src/sim/GameSim';
 import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
+import { QUESTS, STARTER_PERKS, STARTER_WEAPONS } from '../src/sim/data/quests';
+import { rollPerkChoices } from '../src/sim/data/perks';
 import { FIXED_DT, emptyInput } from '../src/sim/types';
 import { HighScoreStore, formatRushTime } from '../src/ui/HighScores';
+import { ProgressionStore } from '../src/ui/ProgressionStore';
 
 describe('GameSim core mechanics', () => {
   it('normalizes diagonal W+D movement to exact unit speed (no sqrt(2) exploit)', () => {
@@ -125,18 +128,42 @@ describe('GameSim core mechanics', () => {
     expect(enemy.hp).toBeLessThan(startHp);
   });
 
-  it('pauses on level-up perk selection and applies chosen perk', () => {
+  it('banks level-up perks non-blockingly until player opens the perk menu, and preserves choices on defer', () => {
     const sim = new GameSim({ seed: 99 });
-    sim.grantXp(200);
+    // Grant enough XP for 2 level-ups
+    sim.grantXp(sim.player.nextXp);
+    sim.grantXp(sim.player.nextXp);
     sim.step(FIXED_DT, emptyInput());
+
+    // Must NOT auto-pause gameplay!
+    expect(sim.phase).toBe('playing');
+    expect(sim.player.pendingPerks).toBe(2);
+
+    // Opening perk menu via input transitions cleanly
+    sim.step(FIXED_DT, { ...emptyInput(), openPerkMenu: true });
     expect(sim.phase).toBe('awaiting_perk');
     expect(sim.player.perkChoices.length).toBe(4);
+    const initialChoices = [...sim.player.perkChoices];
 
+    // Closing perk menu defers without losing banked perks or rerolling choices
+    sim.closePerkMenu();
+    expect(sim.phase).toBe('playing');
+    expect(sim.player.pendingPerks).toBe(2);
+    expect(sim.openPerkMenu()).toBe(true);
+    expect(sim.player.perkChoices).toEqual(initialChoices);
+
+    // Picking one perk decrements pendingPerks and keeps menu open for the next banked pick
     const pick = emptyInput();
     pick.perkChoice = 0;
     sim.step(FIXED_DT, pick);
-    expect(sim.phase).toBe('playing');
+    expect(sim.player.pendingPerks).toBe(1);
     expect(Object.keys(sim.telemetry.perksPicked).length).toBe(1);
+    expect(sim.phase).toBe('awaiting_perk');
+
+    // Picking the second perk returns to playing
+    sim.step(FIXED_DT, pick);
+    expect(sim.player.pendingPerks).toBe(0);
+    expect(sim.phase).toBe('playing');
   });
 
   it('runs deterministically with identical seed and bot inputs', () => {
@@ -449,5 +476,71 @@ describe('GameSim core mechanics', () => {
     expect(store.record({ mode: 'rush', score: 0, duration: 95.25, level: 1, kills: 55, rescues: 0 })).toBe(true);
     expect(store.getModeScores('rush')[0]!.duration).toBe(95.25);
     expect(formatRushTime(95.25)).toBe('01:35.25');
+  });
+
+  it('Quest Mode: enforces starter unlock gates, unlocks weapons/perks on clear, and accelerates idle waves', () => {
+    // 1. Fresh ProgressionStore starts with 3 weapons, 15 perks, and only Quest 1.1 unlocked
+    const prog = new ProgressionStore(false);
+    expect(QUESTS.length).toBe(30);
+    expect(prog.getUnlockedWeapons().size).toBe(STARTER_WEAPONS.length);
+    expect(prog.getUnlockedPerks().size).toBe(STARTER_PERKS.length);
+    expect(prog.isQuestUnlocked('1.1')).toBe(true);
+    expect(prog.isQuestUnlocked('1.2')).toBe(false);
+
+    // 2. Survival respects locked perk pool
+    const surv = new GameSim({
+      seed: 801,
+      mode: 'survival',
+      unlockedWeapons: prog.getUnlockedWeapons(),
+      unlockedPerks: prog.getUnlockedPerks(),
+    });
+    const choices = rollPerkChoices(surv.player, surv.rng, 4, surv.unlockedPerks ?? undefined);
+    for (const c of choices) {
+      expect(prog.getUnlockedPerks().has(c)).toBe(true);
+    }
+
+    // 3. Clearing Quest 1.1 with BalanceBot unlocks 1.2 + prism_laser
+    const qSim = new GameSim({
+      seed: 802,
+      mode: 'quest',
+      questId: '1.1',
+      unlockedWeapons: prog.getUnlockedWeapons(),
+      unlockedPerks: prog.getUnlockedPerks(),
+    });
+    const bot = new BalanceBot(BOT_PROFILES.expert!, 802);
+    for (let i = 0; i < 60 * 90 && qSim.phase !== 'victory' && qSim.phase !== 'game_over'; i++) {
+      qSim.step(FIXED_DT, bot.decide(qSim, FIXED_DT));
+    }
+    expect(qSim.phase).toBe('victory');
+
+    // Verify unspent banked-perk time bonus formula (-1.0s per unspent perk)
+    const bonusSim = new GameSim({ seed: 804, mode: 'quest', questId: '1.1' });
+    bonusSim.spawns = [{ enemy: 'grunt', count: 1, delay: 0, interval: 1, spawned: 1, timer: 0, edge: 'sides' }];
+    bonusSim.enemies = [];
+    const target = bonusSim.spawnEnemy('grunt', 'any', bonusSim.player.x + 60, bonusSim.player.y);
+    bonusSim.player.pendingPerks = 2;
+    bonusSim.levelTime = 12;
+    bonusSim.damageEnemy(target, 999, 'bullet', 0, 0);
+    bonusSim.step(FIXED_DT, emptyInput());
+    expect(bonusSim.phase).toBe('victory');
+    expect(bonusSim.telemetry.questTimeBonus).toBeGreaterThanOrEqual(2.0);
+    expect(bonusSim.telemetry.questFinalTime).toBeLessThan(bonusSim.levelTime);
+
+    const res = prog.recordQuestClear('1.1', qSim.telemetry.questFinalTime ?? qSim.levelTime);
+    expect(res.newlyUnlockedWeapon).toBe('prism_laser');
+    expect(res.nextQuestId).toBe('1.2');
+    expect(prog.isQuestUnlocked('1.2')).toBe(true);
+    expect(prog.getUnlockedWeapons().has('prism_laser')).toBe(true);
+
+    // 4. Early wave acceleration: clearing arena pulls next wave forward after ~2s
+    const accelSim = new GameSim({ seed: 803, mode: 'quest', questId: '1.1' });
+    accelSim.spawns = [
+      { enemy: 'grunt', count: 1, delay: 0, interval: 1, spawned: 1, timer: 0, edge: 'sides' },
+      { enemy: 'grunt', count: 3, delay: 12, interval: 0.5, spawned: 0, timer: 12, edge: 'sides' },
+    ];
+    accelSim.enemies = [];
+    accelSim.levelTime = 2.0;
+    for (let i = 0; i < 140; i++) accelSim.step(FIXED_DT, emptyInput());
+    expect(accelSim.spawns[1]!.timer).toBeLessThan(2);
   });
 });

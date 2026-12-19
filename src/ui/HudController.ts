@@ -1,19 +1,44 @@
 import { DAMAGE_TYPE_DEFS } from '../sim/data/damageTypes';
 import { ENEMY_DEFS } from '../sim/data/enemies';
-import { PERK_DEFS } from '../sim/data/perks';
-import { WEAPON_DEFS } from '../sim/data/weapons';
+import { ALL_PERK_IDS, PERK_DEFS } from '../sim/data/perks';
+import {
+  QUESTS,
+  QUEST_TIERS,
+  getUnlockQuestForPerk,
+  getUnlockQuestForWeapon,
+} from '../sim/data/quests';
+import { ALL_WEAPON_IDS, WEAPON_DEFS } from '../sim/data/weapons';
 import { MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
-import { formatRushTime, type HighScoreStore } from './HighScores';
+import { formatRushTime, type HighScoreStore, type ScoreMode } from './HighScores';
+import type { ProgressionStore, QuestClearResult } from './ProgressionStore';
 
-export type ScreenState = 'title' | 'playing' | 'paused' | 'perk' | 'victory' | 'game_over' | 'scores';
+export type ScreenState =
+  | 'title'
+  | 'playing'
+  | 'paused'
+  | 'perk'
+  | 'victory'
+  | 'game_over'
+  | 'scores'
+  | 'quests'
+  | 'unlocks';
 
 export interface HudCallbacks {
   onStartGame(mode: GameMode): void;
   onWatchBot(): void;
+  onOpenQuests(): void;
+  onCloseQuests(): void;
+  onStartQuest(questId: string): void;
+  onNextQuest(): void;
+  onToggleSandbox(): void;
+  onOpenUnlocks(): void;
+  onCloseUnlocks(): void;
   onOpenScores(): void;
   onCloseScores(): void;
+  onOpenPerkMenu(): void;
+  onClosePerkMenu(): void;
   onResume(): void;
   onRestart(): void;
   onReturnTitle(): void;
@@ -38,6 +63,21 @@ export class HudController {
   private readonly endEl: HTMLElement;
   private readonly scoresEl: HTMLElement;
   private readonly scoresListEl: HTMLElement;
+  private readonly questEl: HTMLElement;
+  private readonly questGridEl: HTMLElement;
+  private readonly questSummaryEl: HTMLElement;
+  private readonly questSandboxBtn: HTMLButtonElement;
+  private readonly unlocksEl: HTMLElement;
+  private readonly unlocksGridEl: HTMLElement;
+  private readonly unlocksSummaryEl: HTMLElement;
+  private readonly pauseUnlocksEl: HTMLElement;
+  private readonly questUnlockBannerEl: HTMLElement;
+  private readonly nextQuestBtn: HTMLButtonElement;
+  private readonly questSelectBtn: HTMLButtonElement;
+  private readonly perkReadyBtn: HTMLButtonElement;
+  private readonly perkModalTitleEl: HTMLElement;
+  private readonly perkModalSubEl: HTMLElement;
+  private readonly perkLaterBtn: HTMLButtonElement;
   private readonly newRecordEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
 
@@ -74,14 +114,19 @@ export class HudController {
 
   private lastPerkSignature = '';
   private lastOwnedPerksSignature = '';
+  private lastPauseUnlocksSignature = '';
   private lastSlotsSignature = '';
   private bannerTimer = 0;
-  private scoresTab: GameMode = 'campaign';
+  private scoresTab: ScoreMode = 'campaign';
+  private questTier: 1 | 2 | 3 = 1;
+  private unlocksTab: 'weapons' | 'perks' = 'weapons';
+  private lastQuestResult: QuestClearResult | null = null;
   private isNewBest = false;
 
   constructor(
     private readonly cb: HudCallbacks,
-    private readonly highScores?: HighScoreStore
+    private readonly highScores?: HighScoreStore,
+    private readonly progression?: ProgressionStore
   ) {
     this.hudEl = document.getElementById('hud')!;
     this.titleEl = document.getElementById('title-screen')!;
@@ -90,6 +135,21 @@ export class HudController {
     this.endEl = document.getElementById('end-screen')!;
     this.scoresEl = document.getElementById('scores-screen')!;
     this.scoresListEl = document.getElementById('scores-list')!;
+    this.questEl = document.getElementById('quest-screen')!;
+    this.questGridEl = document.getElementById('quest-grid')!;
+    this.questSummaryEl = document.getElementById('quest-progress-summary')!;
+    this.questSandboxBtn = document.getElementById('btn-quest-sandbox') as HTMLButtonElement;
+    this.unlocksEl = document.getElementById('unlocks-screen')!;
+    this.unlocksGridEl = document.getElementById('unlocks-grid')!;
+    this.unlocksSummaryEl = document.getElementById('unlocks-summary')!;
+    this.pauseUnlocksEl = document.getElementById('pause-unlocks')!;
+    this.questUnlockBannerEl = document.getElementById('quest-unlock-banner')!;
+    this.nextQuestBtn = document.getElementById('btn-next-quest') as HTMLButtonElement;
+    this.questSelectBtn = document.getElementById('btn-quest-select') as HTMLButtonElement;
+    this.perkReadyBtn = document.getElementById('btn-perk-ready') as HTMLButtonElement;
+    this.perkModalTitleEl = document.getElementById('perk-modal-title')!;
+    this.perkModalSubEl = document.getElementById('perk-modal-sub')!;
+    this.perkLaterBtn = document.getElementById('btn-perk-later') as HTMLButtonElement;
     this.newRecordEl = document.getElementById('new-record-badge')!;
     this.bannerEl = document.getElementById('wave-banner')!;
 
@@ -128,13 +188,37 @@ export class HudController {
   }
 
   private bindButtons(): void {
+    document.getElementById('btn-play-quests')?.addEventListener('click', () => this.cb.onOpenQuests());
     document.getElementById('btn-play-campaign')?.addEventListener('click', () => this.cb.onStartGame('campaign'));
     document.getElementById('btn-play-survival')?.addEventListener('click', () => this.cb.onStartGame('survival'));
     document.getElementById('btn-play-rush')?.addEventListener('click', () => this.cb.onStartGame('rush'));
     document.getElementById('btn-high-scores')?.addEventListener('click', () => this.cb.onOpenScores());
     document.getElementById('btn-end-scores')?.addEventListener('click', () => this.cb.onOpenScores());
     document.getElementById('btn-scores-back')?.addEventListener('click', () => this.cb.onCloseScores());
+    document.getElementById('btn-quest-back')?.addEventListener('click', () => this.cb.onCloseQuests());
+    document.getElementById('btn-quest-unlocks')?.addEventListener('click', () => this.cb.onOpenUnlocks());
+    document.getElementById('btn-pause-unlocks')?.addEventListener('click', () => this.cb.onOpenUnlocks());
+    document.getElementById('btn-unlocks-back')?.addEventListener('click', () => this.cb.onCloseUnlocks());
+    document.getElementById('tab-unlock-weapons')?.addEventListener('click', () => {
+      this.unlocksTab = 'weapons';
+      this.renderUnlocks();
+    });
+    document.getElementById('tab-unlock-perks')?.addEventListener('click', () => {
+      this.unlocksTab = 'perks';
+      this.renderUnlocks();
+    });
+    this.questSandboxBtn.addEventListener('click', () => this.cb.onToggleSandbox());
+    this.nextQuestBtn.addEventListener('click', () => this.cb.onNextQuest());
+    this.questSelectBtn.addEventListener('click', () => this.cb.onOpenQuests());
+    this.perkReadyBtn.addEventListener('click', () => this.cb.onOpenPerkMenu());
+    this.perkLaterBtn.addEventListener('click', () => this.cb.onClosePerkMenu());
     document.getElementById('btn-watch-bot')?.addEventListener('click', () => this.cb.onWatchBot());
+    ([1, 2, 3] as const).forEach((t) => {
+      document.getElementById(`tab-tier-${t}`)?.addEventListener('click', () => {
+        this.questTier = t;
+        this.renderQuests();
+      });
+    });
     (['campaign', 'survival', 'rush'] as const).forEach((m) => {
       document.getElementById(`tab-${m}`)?.addEventListener('click', () => {
         this.scoresTab = m;
@@ -181,8 +265,139 @@ export class HudController {
     this.isNewBest = flag;
   }
 
+  public setQuestResult(result: QuestClearResult | null): void {
+    this.lastQuestResult = result;
+  }
+
+  public setQuestTier(tier: 1 | 2 | 3): void {
+    this.questTier = tier;
+    this.renderQuests();
+  }
+
+  public renderQuests(): void {
+    for (let t = 1; t <= QUEST_TIERS; t++) {
+      document.getElementById(`tab-tier-${t}`)?.classList.toggle('active', t === this.questTier);
+    }
+    const store = this.progression;
+    if (!store) {
+      this.questGridEl.innerHTML = '';
+      return;
+    }
+    const stats = store.getStats();
+    this.questSummaryEl.textContent = `${stats.questsDone} / ${stats.totalQuests} QUESTS · ${stats.weapons} / ${stats.totalWeapons} WEAPONS · ${stats.perks} / ${stats.totalPerks} PERKS`;
+    this.questSandboxBtn.textContent = `SANDBOX UNLOCK: ${store.isSandboxUnlockAll() ? 'ON' : 'OFF'}`;
+
+    const list = QUESTS.filter((q) => q.major === this.questTier);
+    this.questGridEl.innerHTML = list
+      .map((q) => {
+        const unlocked = store.isQuestUnlocked(q.id);
+        const best = store.getBestTime(q.id);
+        const rewardName = q.unlockWeapon
+          ? WEAPON_DEFS[q.unlockWeapon].shortName
+          : q.unlockPerk
+            ? PERK_DEFS[q.unlockPerk].name
+            : '';
+        const rewardColor = q.unlockWeapon
+          ? WEAPON_DEFS[q.unlockWeapon].color
+          : q.unlockPerk
+            ? PERK_DEFS[q.unlockPerk].color
+            : '#22f3ff';
+        const rewardLabel = q.unlockWeapon ? `★ GUN: ${rewardName}` : `★ PERK: ${rewardName}`;
+        const statusHtml = best !== null
+          ? `<span class="quest-time">✓ ${formatRushTime(best)}</span>`
+          : unlocked
+            ? `<span class="quest-num">READY</span>`
+            : `<span class="quest-lock">LOCKED</span>`;
+        return `
+          <button type="button" id="quest-card-${q.major}-${q.minor}" class="quest-card ${best !== null ? 'cleared' : ''} ${unlocked ? '' : 'locked'}" data-quest-id="${q.id}" style="--rcol:${rewardColor}" ${unlocked ? '' : 'disabled'}>
+            <div class="quest-card-top">
+              <span class="quest-num">${q.id}</span>
+              ${statusHtml}
+            </div>
+            <div class="quest-name">${q.title}</div>
+            <div class="quest-reward">${rewardLabel}</div>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.questGridEl.querySelectorAll<HTMLButtonElement>('[data-quest-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.questId;
+        if (id) this.cb.onStartQuest(id);
+      });
+    });
+  }
+
+  public renderUnlocks(): void {
+    document.getElementById('tab-unlock-weapons')?.classList.toggle('active', this.unlocksTab === 'weapons');
+    document.getElementById('tab-unlock-perks')?.classList.toggle('active', this.unlocksTab === 'perks');
+    const store = this.progression;
+    if (!store) {
+      this.unlocksGridEl.innerHTML = '';
+      return;
+    }
+    const stats = store.getStats();
+    const sandbox = store.isSandboxUnlockAll();
+    this.unlocksSummaryEl.textContent = `${stats.weapons} / ${stats.totalWeapons} WEAPONS · ${stats.perks} / ${stats.totalPerks} PERKS${sandbox ? ' · SANDBOX ON' : ''}`;
+
+    const unlockedWeapons = store.getUnlockedWeapons();
+    const unlockedPerks = store.getUnlockedPerks();
+
+    if (this.unlocksTab === 'weapons') {
+      this.unlocksGridEl.innerHTML = ALL_WEAPON_IDS.map((id) => {
+        const def = WEAPON_DEFS[id];
+        const unlocked = unlockedWeapons.has(id);
+        const quest = getUnlockQuestForWeapon(id);
+        const source = unlocked
+          ? quest
+            ? `UNLOCKED · QUEST ${quest.id}`
+            : 'STARTER'
+          : quest
+            ? `CLEAR QUEST ${quest.id}: ${quest.title.toUpperCase()}`
+            : 'LOCKED';
+        const dtDef = DAMAGE_TYPE_DEFS[def.damageType];
+        return `
+          <div class="unlock-card ${unlocked ? '' : 'locked'}" style="--ucol:${def.color}">
+            <div class="unlock-top">
+              <span class="unlock-status">${unlocked ? '✓ UNLOCKED' : 'LOCKED'}</span>
+              <span class="unlock-tag" style="color:${dtDef.color}">${dtDef.shortLabel}</span>
+            </div>
+            <div class="unlock-name">${def.name}</div>
+            <div class="unlock-desc">${def.description}</div>
+            <div class="unlock-source">${source}</div>
+          </div>
+        `;
+      }).join('');
+    } else {
+      this.unlocksGridEl.innerHTML = ALL_PERK_IDS.map((id) => {
+        const def = PERK_DEFS[id];
+        const unlocked = unlockedPerks.has(id);
+        const quest = getUnlockQuestForPerk(id);
+        const source = unlocked
+          ? quest
+            ? `UNLOCKED · QUEST ${quest.id}`
+            : 'STARTER'
+          : quest
+            ? `CLEAR QUEST ${quest.id}: ${quest.title.toUpperCase()}`
+            : 'LOCKED';
+        return `
+          <div class="unlock-card ${unlocked ? '' : 'locked'}" style="--ucol:${def.color}">
+            <div class="unlock-top">
+              <span class="unlock-status">${unlocked ? '✓ UNLOCKED' : 'LOCKED'}</span>
+              <span class="unlock-tag">${def.tag}</span>
+            </div>
+            <div class="unlock-name">${def.name}</div>
+            <div class="unlock-desc">${def.description}</div>
+            <div class="unlock-source">${source}</div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
   public setScoresMode(mode: GameMode): void {
-    this.scoresTab = mode;
+    this.scoresTab = mode === 'quest' ? 'campaign' : mode;
     this.renderScores();
   }
 
@@ -222,6 +437,10 @@ export class HudController {
         return this.pauseEl;
       case 'scores':
         return this.scoresEl;
+      case 'quests':
+        return this.questEl;
+      case 'unlocks':
+        return this.unlocksEl;
       case 'victory':
       case 'game_over':
         return this.endEl;
@@ -243,10 +462,12 @@ export class HudController {
     }
 
     this.titleEl.classList.toggle('hidden', screen !== 'title');
-    this.hudEl.classList.toggle('hidden', screen === 'title' || screen === 'scores');
+    this.hudEl.classList.toggle('hidden', screen === 'title' || screen === 'scores' || screen === 'quests' || screen === 'unlocks');
     this.perkEl.classList.toggle('hidden', screen !== 'perk');
     this.pauseEl.classList.toggle('hidden', screen !== 'paused');
     this.scoresEl.classList.toggle('hidden', screen !== 'scores');
+    this.questEl.classList.toggle('hidden', screen !== 'quests');
+    this.unlocksEl.classList.toggle('hidden', screen !== 'unlocks');
     this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
 
     this.botBadge.classList.toggle('hidden', !botDemoActive);
@@ -272,7 +493,24 @@ export class HudController {
     this.levelBadge.textContent = `LV ${p.xpLevel}`;
 
     this.scoreText.textContent =
-      sim.mode === 'rush' ? formatRushTime(sim.time) : p.score.toLocaleString();
+      sim.mode === 'rush' || sim.mode === 'quest'
+        ? formatRushTime(sim.mode === 'quest' ? sim.levelTime : sim.time)
+        : p.score.toLocaleString();
+
+    // Non-blocking Crimsonland-style banked perk badge
+    const showPerkReady = screen === 'playing' && !sim.perksDisabled && p.pendingPerks > 0;
+    this.perkReadyBtn.classList.toggle('hidden', !showPerkReady);
+    if (showPerkReady) {
+      const count = p.pendingPerks;
+      if (activeDevice === 'gamepad') {
+        this.perkReadyBtn.textContent = count > 1 ? `★ ${count} PERKS READY · [SELECT]` : '★ YOU HAVE A PERK · [SELECT]';
+      } else if (activeDevice === 'touch') {
+        this.perkReadyBtn.textContent = count > 1 ? `★ TAP: ${count} PERKS` : '★ TAP FOR PERK';
+      } else {
+        this.perkReadyBtn.textContent = count > 1 ? `★ ${count} PERKS READY · [TAB]` : '★ YOU HAVE A PERK · [TAB]';
+      }
+    }
+
     if (p.rescueCombo > 1 && p.rescueComboTimer > 0) {
       this.comboText.textContent = `RESCUE x${p.rescueCombo}`;
       this.comboText.classList.remove('hidden');
@@ -288,6 +526,13 @@ export class HudController {
       this.sectorText.textContent = 'SURVIVAL';
       this.sectorSub.textContent = `LV ${p.xpLevel} · ${formatRushTime(sim.time)}`;
       this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
+    } else if (sim.mode === 'quest' && sim.questDef) {
+      this.sectorText.textContent = `QUEST ${sim.questDef.id}`;
+      this.sectorSub.textContent = sim.questDef.title;
+      const remaining =
+        sim.enemies.length +
+        sim.spawns.reduce((acc, s) => acc + Math.max(0, s.count - s.spawned), 0);
+      this.enemyCount.textContent = `${remaining} HOSTILES`;
     } else {
       this.sectorText.textContent = `SECTOR ${sim.levelNumber}`;
       this.sectorSub.textContent = sim.levelDef.name;
@@ -321,6 +566,9 @@ export class HudController {
 
     // Owned perks chips (on HUD + inside Pause menu)
     this.renderOwnedPerks(sim);
+    if (screen === 'paused') {
+      this.renderPauseUnlocks();
+    }
 
     // Input-aware weapon rack hints & drop button
     this.lbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
@@ -333,6 +581,14 @@ export class HudController {
 
     // Perk cards when awaiting choice
     if (screen === 'perk') {
+      this.perkModalTitleEl.textContent =
+        p.pendingPerks > 1 ? `CHOOSE A PERK (${p.pendingPerks} BANKED)` : 'CHOOSE A PERK';
+      this.perkModalSubEl.textContent =
+        activeDevice === 'gamepad'
+          ? 'Pick now or press [B] / [START] to save for later'
+          : 'Pick now or press ESC to save for later';
+      this.perkLaterBtn.textContent =
+        activeDevice === 'gamepad' ? 'SAVE FOR LATER [B]' : 'SAVE FOR LATER [ESC]';
       const sig = `${p.perkChoices.join(',')}|${activeDevice}`;
       if (sig !== this.lastPerkSignature) {
         this.lastPerkSignature = sig;
@@ -345,23 +601,93 @@ export class HudController {
     // End summary screen
     if (screen === 'victory' || screen === 'game_over') {
       const t = sim.telemetry;
-      this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
+      const isQuest = sim.mode === 'quest' && sim.questDef !== null;
+      if (isQuest && sim.questDef) {
+        this.endTitle.textContent =
+          screen === 'victory'
+            ? `QUEST ${sim.questDef.id} CLEARED!`
+            : `QUEST ${sim.questDef.id} FAILED`;
+      } else {
+        this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
+      }
       this.endTitle.className = `end-title ${screen === 'victory' ? 'win' : 'lose'}`;
       this.endContinueBtn.classList.toggle('hidden', screen !== 'victory' || sim.mode !== 'campaign');
+      this.nextQuestBtn.classList.toggle(
+        'hidden',
+        !(isQuest && screen === 'victory' && Boolean(this.lastQuestResult?.nextQuestId))
+      );
+      this.questSelectBtn.classList.toggle('hidden', !isQuest);
       this.newRecordEl.classList.toggle('hidden', !this.isNewBest);
 
+      // Quest unlock callout banner
+      let unlockMsg = '';
+      if (isQuest && screen === 'victory' && sim.questDef) {
+        const res = this.lastQuestResult;
+        if (res?.newlyUnlockedWeapon) {
+          unlockMsg = `UNLOCKED WEAPON: ${WEAPON_DEFS[res.newlyUnlockedWeapon].name.toUpperCase()}!`;
+        } else if (res?.newlyUnlockedPerk) {
+          unlockMsg = `UNLOCKED PERK: ${PERK_DEFS[res.newlyUnlockedPerk].name.toUpperCase()}!`;
+        } else if (sim.questDef.unlockWeapon) {
+          unlockMsg = `REWARD OWNED: ${WEAPON_DEFS[sim.questDef.unlockWeapon].name.toUpperCase()}`;
+        } else if (sim.questDef.unlockPerk) {
+          unlockMsg = `REWARD OWNED: ${PERK_DEFS[sim.questDef.unlockPerk].name.toUpperCase()}`;
+        }
+      }
+      this.questUnlockBannerEl.classList.toggle('hidden', !unlockMsg);
+      this.questUnlockBannerEl.textContent = unlockMsg;
+
       const topPerkCount = Object.values(t.perksPicked).reduce((a, b) => a + (b ?? 0), 0);
-      const scoreVal = sim.mode === 'rush' ? formatRushTime(t.duration) : t.score.toLocaleString();
-      const scoreLabel = sim.mode === 'rush' ? 'TIME' : 'SCORE';
-      this.endStats.innerHTML = `
-        <div class="stat-box"><span>${scoreLabel}</span><strong>${scoreVal}</strong></div>
-        <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
-        <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
-        <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
-        <div class="stat-box"><span>COMBOS</span><strong>${t.combos}</strong></div>
-        <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
-      `;
+      if (isQuest) {
+        const finalTime = t.questFinalTime ?? t.duration;
+        const bonus = t.questTimeBonus ?? 0;
+        this.endStats.innerHTML = `
+          <div class="stat-box"><span>FINAL TIME</span><strong>${formatRushTime(finalTime)}</strong></div>
+          <div class="stat-box"><span>TIME BONUS</span><strong>-${bonus.toFixed(1)}s</strong></div>
+          <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
+          <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
+          <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
+          <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
+        `;
+      } else {
+        const scoreVal = sim.mode === 'rush' ? formatRushTime(t.duration) : t.score.toLocaleString();
+        const scoreLabel = sim.mode === 'rush' ? 'TIME' : 'SCORE';
+        this.endStats.innerHTML = `
+          <div class="stat-box"><span>${scoreLabel}</span><strong>${scoreVal}</strong></div>
+          <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
+          <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
+          <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
+          <div class="stat-box"><span>COMBOS</span><strong>${t.combos}</strong></div>
+          <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
+        `;
+      }
     }
+  }
+
+  private renderPauseUnlocks(): void {
+    const store = this.progression;
+    if (!store) {
+      this.pauseUnlocksEl.classList.add('hidden');
+      return;
+    }
+    const unlockedWeapons = store.getUnlockedWeapons();
+    const stats = store.getStats();
+    const sig = `${[...unlockedWeapons].join(',')}|${stats.perks}|${store.isSandboxUnlockAll()}`;
+    if (sig === this.lastPauseUnlocksSignature) return;
+    this.lastPauseUnlocksSignature = sig;
+
+    const pills = ALL_WEAPON_IDS.filter((id) => unlockedWeapons.has(id))
+      .map((id) => {
+        const def = WEAPON_DEFS[id];
+        return `<span class="perk-pill" style="--pcol:${def.color}" title="${def.description}">${def.shortName}</span>`;
+      })
+      .join('');
+
+    this.pauseUnlocksEl.classList.remove('hidden');
+    this.pauseUnlocksEl.innerHTML = `
+      <div class="pause-perks-title">UNLOCKED: ${stats.weapons}/${stats.totalWeapons} GUNS · ${stats.perks}/${stats.totalPerks} PERKS${store.isSandboxUnlockAll() ? ' · SANDBOX' : ''}</div>
+      <div class="pause-perk-list">${pills}</div>
+      <div class="pause-unlocks-sub">Stored in browser localStorage · Clear Quests to unlock more</div>
+    `;
   }
 
   private renderOwnedPerks(sim: GameSim): void {
