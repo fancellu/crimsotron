@@ -5,12 +5,15 @@ import { WEAPON_DEFS } from '../sim/data/weapons';
 import { MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
+import { formatRushTime, type HighScoreStore } from './HighScores';
 
-export type ScreenState = 'title' | 'playing' | 'paused' | 'perk' | 'victory' | 'game_over';
+export type ScreenState = 'title' | 'playing' | 'paused' | 'perk' | 'victory' | 'game_over' | 'scores';
 
 export interface HudCallbacks {
   onStartGame(mode: GameMode): void;
   onWatchBot(): void;
+  onOpenScores(): void;
+  onCloseScores(): void;
   onResume(): void;
   onRestart(): void;
   onReturnTitle(): void;
@@ -33,6 +36,9 @@ export class HudController {
   private readonly perkEl: HTMLElement;
   private readonly pauseEl: HTMLElement;
   private readonly endEl: HTMLElement;
+  private readonly scoresEl: HTMLElement;
+  private readonly scoresListEl: HTMLElement;
+  private readonly newRecordEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
 
   private readonly hpFill: HTMLElement;
@@ -69,13 +75,21 @@ export class HudController {
   private lastOwnedPerksSignature = '';
   private lastSlotsSignature = '';
   private bannerTimer = 0;
+  private scoresTab: GameMode = 'campaign';
+  private isNewBest = false;
 
-  constructor(private readonly cb: HudCallbacks) {
+  constructor(
+    private readonly cb: HudCallbacks,
+    private readonly highScores?: HighScoreStore
+  ) {
     this.hudEl = document.getElementById('hud')!;
     this.titleEl = document.getElementById('title-screen')!;
     this.perkEl = document.getElementById('perk-screen')!;
     this.pauseEl = document.getElementById('pause-screen')!;
     this.endEl = document.getElementById('end-screen')!;
+    this.scoresEl = document.getElementById('scores-screen')!;
+    this.scoresListEl = document.getElementById('scores-list')!;
+    this.newRecordEl = document.getElementById('new-record-badge')!;
     this.bannerEl = document.getElementById('wave-banner')!;
 
     this.hpFill = document.getElementById('hp-fill')!;
@@ -113,8 +127,18 @@ export class HudController {
 
   private bindButtons(): void {
     document.getElementById('btn-play-campaign')?.addEventListener('click', () => this.cb.onStartGame('campaign'));
-    document.getElementById('btn-play-endless')?.addEventListener('click', () => this.cb.onStartGame('endless'));
+    document.getElementById('btn-play-survival')?.addEventListener('click', () => this.cb.onStartGame('survival'));
+    document.getElementById('btn-play-rush')?.addEventListener('click', () => this.cb.onStartGame('rush'));
+    document.getElementById('btn-high-scores')?.addEventListener('click', () => this.cb.onOpenScores());
+    document.getElementById('btn-end-scores')?.addEventListener('click', () => this.cb.onOpenScores());
+    document.getElementById('btn-scores-back')?.addEventListener('click', () => this.cb.onCloseScores());
     document.getElementById('btn-watch-bot')?.addEventListener('click', () => this.cb.onWatchBot());
+    (['campaign', 'survival', 'rush'] as const).forEach((m) => {
+      document.getElementById(`tab-${m}`)?.addEventListener('click', () => {
+        this.scoresTab = m;
+        this.renderScores();
+      });
+    });
     document.getElementById('btn-resume')?.addEventListener('click', () => this.cb.onResume());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
     document.getElementById('btn-title')?.addEventListener('click', () => this.cb.onReturnTitle());
@@ -150,6 +174,41 @@ export class HudController {
     this.muteBtn.textContent = `Audio: ${muted ? 'MUTED' : 'ON'}`;
   }
 
+  public setNewRecord(flag: boolean): void {
+    this.isNewBest = flag;
+  }
+
+  public setScoresMode(mode: GameMode): void {
+    this.scoresTab = mode;
+    this.renderScores();
+  }
+
+  private renderScores(): void {
+    (['campaign', 'survival', 'rush'] as const).forEach((m) => {
+      document.getElementById(`tab-${m}`)?.classList.toggle('active', m === this.scoresTab);
+    });
+    if (!this.highScores) {
+      this.scoresListEl.innerHTML = `<div class="scores-empty">No scores recorded yet.</div>`;
+      return;
+    }
+    const list = this.highScores.getModeScores(this.scoresTab);
+    if (list.length === 0) {
+      this.scoresListEl.innerHTML = `<div class="scores-empty">No ${this.scoresTab.toUpperCase()} runs yet. Play a round!</div>`;
+      return;
+    }
+    this.scoresListEl.innerHTML = list
+      .map((entry, idx) => {
+        const primary =
+          this.scoresTab === 'rush' ? formatRushTime(entry.duration) : entry.score.toLocaleString();
+        const meta =
+          this.scoresTab === 'rush'
+            ? `${entry.kills} kills · ${entry.date}`
+            : `Sec ${entry.level} · ${entry.kills} kills · ${entry.date}`;
+        return `<div class="score-row"><span class="rank">#${idx + 1}</span><span class="val">${primary}</span><span class="meta">${meta}</span></div>`;
+      })
+      .join('');
+  }
+
   public getActiveOverlayElement(screen: ScreenState): HTMLElement | null {
     switch (screen) {
       case 'title':
@@ -158,6 +217,8 @@ export class HudController {
         return this.perkEl;
       case 'paused':
         return this.pauseEl;
+      case 'scores':
+        return this.scoresEl;
       case 'victory':
       case 'game_over':
         return this.endEl;
@@ -179,9 +240,10 @@ export class HudController {
     }
 
     this.titleEl.classList.toggle('hidden', screen !== 'title');
-    this.hudEl.classList.toggle('hidden', screen === 'title');
+    this.hudEl.classList.toggle('hidden', screen === 'title' || screen === 'scores');
     this.perkEl.classList.toggle('hidden', screen !== 'perk');
     this.pauseEl.classList.toggle('hidden', screen !== 'paused');
+    this.scoresEl.classList.toggle('hidden', screen !== 'scores');
     this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
 
     this.botBadge.classList.toggle('hidden', !botDemoActive);
@@ -197,7 +259,8 @@ export class HudController {
     this.xpFill.style.width = `${xpPct}%`;
     this.levelBadge.textContent = `LV ${p.xpLevel}`;
 
-    this.scoreText.textContent = p.score.toLocaleString();
+    this.scoreText.textContent =
+      sim.mode === 'rush' ? formatRushTime(sim.time) : p.score.toLocaleString();
     if (p.rescueCombo > 1 && p.rescueComboTimer > 0) {
       this.comboText.textContent = `RESCUE x${p.rescueCombo}`;
       this.comboText.classList.remove('hidden');
@@ -205,12 +268,22 @@ export class HudController {
       this.comboText.classList.add('hidden');
     }
 
-    this.sectorText.textContent = `SECTOR ${sim.levelNumber}`;
-    this.sectorSub.textContent = sim.levelDef.name;
-    const remaining =
-      sim.enemies.length +
-      sim.spawns.reduce((acc, s) => acc + Math.max(0, s.count - s.spawned), 0);
-    this.enemyCount.textContent = `${remaining} HOSTILES`;
+    if (sim.mode === 'rush') {
+      this.sectorText.textContent = 'RUSH MODE';
+      this.sectorSub.textContent = 'ENDLESS RIFLE · NO PERKS';
+      this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
+    } else if (sim.mode === 'survival') {
+      this.sectorText.textContent = 'SURVIVAL';
+      this.sectorSub.textContent = `LV ${p.xpLevel} · ${formatRushTime(sim.time)}`;
+      this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
+    } else {
+      this.sectorText.textContent = `SECTOR ${sim.levelNumber}`;
+      this.sectorSub.textContent = sim.levelDef.name;
+      const remaining =
+        sim.enemies.length +
+        sim.spawns.reduce((acc, s) => acc + Math.max(0, s.count - s.spawned), 0);
+      this.enemyCount.textContent = `${remaining} HOSTILES`;
+    }
 
     // Boss HP bar
     const boss = sim.getActiveBoss();
@@ -263,10 +336,13 @@ export class HudController {
       this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
       this.endTitle.className = `end-title ${screen === 'victory' ? 'win' : 'lose'}`;
       this.endContinueBtn.classList.toggle('hidden', screen !== 'victory' || sim.mode !== 'campaign');
+      this.newRecordEl.classList.toggle('hidden', !this.isNewBest);
 
       const topPerkCount = Object.values(t.perksPicked).reduce((a, b) => a + (b ?? 0), 0);
+      const scoreVal = sim.mode === 'rush' ? formatRushTime(t.duration) : t.score.toLocaleString();
+      const scoreLabel = sim.mode === 'rush' ? 'TIME' : 'SCORE';
       this.endStats.innerHTML = `
-        <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
+        <div class="stat-box"><span>${scoreLabel}</span><strong>${scoreVal}</strong></div>
         <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
         <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
         <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GameSim } from '../src/sim/GameSim';
 import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
 import { FIXED_DT, emptyInput } from '../src/sim/types';
+import { HighScoreStore, formatRushTime } from '../src/ui/HighScores';
 
 describe('GameSim core mechanics', () => {
   it('normalizes diagonal W+D movement to exact unit speed (no sqrt(2) exploit)', () => {
@@ -418,5 +419,35 @@ describe('GameSim core mechanics', () => {
     sim.player.standStillTimer = 2.95;
     sim.step(FIXED_DT * 4, emptyInput());
     expect(sim.projectiles.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it('Track E: Survival spawns continuously, Rush uses endless rifle with no perks, HighScoreStore sorts', () => {
+    // 1. Survival mode spawns continuously without wave clear
+    const surv = new GameSim({ seed: 701, mode: 'survival' });
+    for (let i = 0; i < 120; i++) surv.step(FIXED_DT, emptyInput());
+    expect(surv.phase).toBe('playing');
+    expect(surv.enemies.length).toBeGreaterThan(0);
+
+    // 2. Rush mode: infinite ammo, zero perks, sweeping side-edge spawns
+    const rush = new GameSim({ seed: 702, mode: 'rush' });
+    expect(rush.perksDisabled).toBe(true);
+    const startClip = rush.getActiveSlot().clip;
+    for (let i = 0; i < 40; i++) {
+      rush.step(FIXED_DT, { ...emptyInput(), fire: true });
+    }
+    expect(rush.getActiveSlot().clip).toBe(startClip);
+    expect(rush.enemies.length).toBeGreaterThan(0);
+
+    // 3. HighScoreStore sorting & formatting
+    const store = new HighScoreStore(false);
+    expect(store.record({ mode: 'campaign', score: 1000, duration: 30, level: 2, kills: 10, rescues: 1 })).toBe(true);
+    expect(store.record({ mode: 'campaign', score: 2500, duration: 60, level: 4, kills: 30, rescues: 2 })).toBe(true);
+    expect(store.record({ mode: 'campaign', score: 500, duration: 10, level: 1, kills: 4, rescues: 0 })).toBe(false);
+    expect(store.getModeScores('campaign')[0]!.score).toBe(2500);
+
+    expect(store.record({ mode: 'rush', score: 0, duration: 42.5, level: 1, kills: 20, rescues: 0 })).toBe(true);
+    expect(store.record({ mode: 'rush', score: 0, duration: 95.25, level: 1, kills: 55, rescues: 0 })).toBe(true);
+    expect(store.getModeScores('rush')[0]!.duration).toBe(95.25);
+    expect(formatRushTime(95.25)).toBe('01:35.25');
   });
 });

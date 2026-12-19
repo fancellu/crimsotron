@@ -545,6 +545,93 @@ body {
   box-shadow: 0 0 18px rgba(34, 243, 255, 0.45);
 }
 
+.arcade-btn.gold {
+  background: var(--gold);
+  color: #07080f;
+  box-shadow: 0 0 18px rgba(255, 232, 117, 0.45);
+}
+
+.new-record {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--gold);
+  letter-spacing: 0.16em;
+  margin-bottom: 6px;
+  animation: pulse 0.6s infinite alternate;
+}
+
+.scores-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.tab-btn {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.8);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  color: #07080f;
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.tab-btn.menu-focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.scores-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+  min-height: 155px;
+}
+
+.score-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.score-row .rank {
+  color: var(--cyan);
+  font-weight: 900;
+  width: 28px;
+  text-align: left;
+}
+
+.score-row .val {
+  color: var(--gold);
+  font-weight: 900;
+}
+
+.score-row .meta {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.scores-empty {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 40px 0;
+}
+
 .arcade-btn.ghost {
   background: rgba(15, 23, 42, 0.75);
   color: var(--text);

@@ -77,7 +77,9 @@
         </p>
         <div class="title-buttons">
           <button id="btn-play-campaign" type="button" class="arcade-btn primary">PLAY CAMPAIGN</button>
-          <button id="btn-play-endless" type="button" class="arcade-btn cyan">ENDLESS MODE</button>
+          <button id="btn-play-survival" type="button" class="arcade-btn cyan">SURVIVAL</button>
+          <button id="btn-play-rush" type="button" class="arcade-btn gold">RUSH MODE</button>
+          <button id="btn-high-scores" type="button" class="arcade-btn ghost">HIGH SCORES</button>
           <button id="btn-watch-bot" type="button" class="arcade-btn ghost">WATCH BOT DEMO</button>
         </div>
         <div class="controls-strip">
@@ -132,12 +134,31 @@
     <!-- Victory / Game Over Screen -->
     <div id="end-screen" class="overlay hidden">
       <div class="modal-card">
+        <div id="new-record-badge" class="new-record hidden">★ NEW HIGH SCORE! ★</div>
         <h2 id="end-title" class="end-title win">SECTOR SECURED!</h2>
         <div id="end-stats" class="stats-grid"></div>
         <div class="modal-actions">
-          <button id="btn-endless-continue" type="button" class="arcade-btn cyan hidden">CONTINUE ENDLESS</button>
+          <button id="btn-endless-continue" type="button" class="arcade-btn cyan hidden">PLAY SURVIVAL</button>
           <button id="btn-end-restart" type="button" class="arcade-btn primary">PLAY AGAIN</button>
+          <button id="btn-end-scores" type="button" class="arcade-btn ghost">HIGH SCORES</button>
           <button id="btn-end-title" type="button" class="arcade-btn ghost">TITLE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- High Scores Screen (navigable via Keyboard & Controller) -->
+    <div id="scores-screen" class="overlay hidden">
+      <div class="modal-card">
+        <div class="modal-kicker">HALL OF FAME</div>
+        <h2 class="modal-title">HIGH SCORES</h2>
+        <div class="scores-tabs">
+          <button id="tab-campaign" type="button" class="tab-btn active">CAMPAIGN</button>
+          <button id="tab-survival" type="button" class="tab-btn">SURVIVAL</button>
+          <button id="tab-rush" type="button" class="tab-btn">RUSH</button>
+        </div>
+        <div id="scores-list" class="scores-list"></div>
+        <div class="modal-actions">
+          <button id="btn-scores-back" type="button" class="arcade-btn primary">BACK</button>
         </div>
       </div>
     </div>

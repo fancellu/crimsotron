@@ -105,16 +105,27 @@ export class GameSim {
   private vampiricKillCounter = 0;
   private hasUsedDamageType: Partial<Record<DamageType, boolean>> = {};
   private enemyBulletEraseRadiusScale = 1;
+  private endlessSpawnTimer = 0.5;
+  private endlessSurvivorTimer = 14;
+  private milestoneL5Spawned = false;
+  private milestoneL9Spawned = false;
 
   constructor(config: GameSimConfig) {
     this.rng = createRng(config.seed);
     this.mode = config.mode ?? 'campaign';
-    this.perksDisabled = config.perksDisabled ?? false;
+    this.perksDisabled = config.perksDisabled ?? this.mode === 'rush';
     this.pistolOnly = config.pistolOnly ?? false;
     this.levelNumber = config.startLevel ?? 1;
     this.levelDef = getLevelDef(this.levelNumber);
 
     this.player = this.createInitialPlayer();
+    if (this.mode === 'rush') {
+      const rushRifle = this.makeWeaponSlot('rapid_smg');
+      rushRifle.maxClip = 999;
+      rushRifle.clip = 999;
+      this.player.slots = [rushRifle, null, null];
+      this.player.activeSlot = 0;
+    }
     this.telemetry = this.createTelemetry(config.seed);
     this.currentLevelStats = this.createLevelStats(this.levelNumber);
 
@@ -295,40 +306,47 @@ export class GameSim {
     this.enemies = [];
     this.survivors = [];
 
-    // Populate spawn queue
-    this.spawns = this.levelDef.groups.map((g) => ({
-      enemy: g.enemy,
-      count: g.count,
-      delay: g.delay,
-      interval: g.interval,
-      spawned: 0,
-      timer: g.delay,
-      edge: g.edge,
-    }));
-
-    // Spawn rescuable humans & cyber-llamas safely away from walls
-    for (let i = 0; i < this.levelDef.survivors; i++) {
-      this.spawnSurvivor('human');
-    }
-    for (let i = 0; i < this.levelDef.llamas; i++) {
-      this.spawnSurvivor('llama');
+    // Populate spawn queue (Campaign only; Survival & Rush use continuous escalating spawners)
+    if (this.mode === 'campaign') {
+      this.spawns = this.levelDef.groups.map((g) => ({
+        enemy: g.enemy,
+        count: g.count,
+        delay: g.delay,
+        interval: g.interval,
+        spawned: 0,
+        timer: g.delay,
+        edge: g.edge,
+      }));
+    } else {
+      this.spawns = [];
+      this.endlessSpawnTimer = this.mode === 'rush' ? 0.3 : 0.45;
     }
 
-    // Spawn guaranteed intro weapon drop (unless pistolOnly)
-    if (this.levelDef.starterWeaponDrop && !this.pistolOnly) {
-      const angle = this.rng.range(0, Math.PI * 2);
-      const dist = this.rng.range(110, 175);
-      const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
-      const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
-      this.spawnWeaponPickup(this.levelDef.starterWeaponDrop, wx, wy, 0);
-    }
+    if (this.mode !== 'rush') {
+      // Spawn rescuable humans & cyber-llamas safely away from walls
+      for (let i = 0; i < this.levelDef.survivors; i++) {
+        this.spawnSurvivor('human');
+      }
+      for (let i = 0; i < this.levelDef.llamas; i++) {
+        this.spawnSurvivor('llama');
+      }
 
-    if (this.levelDef.spawnMedkit) {
-      const angle = this.rng.range(0, Math.PI * 2);
-      const dist = this.rng.range(140, 220);
-      const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
-      const my = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
-      this.spawnPowerup('medkit', mx, my);
+      // Spawn guaranteed intro weapon drop (unless pistolOnly)
+      if (this.levelDef.starterWeaponDrop && !this.pistolOnly) {
+        const angle = this.rng.range(0, Math.PI * 2);
+        const dist = this.rng.range(110, 175);
+        const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+        const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+        this.spawnWeaponPickup(this.levelDef.starterWeaponDrop, wx, wy, 0);
+      }
+
+      if (this.levelDef.spawnMedkit) {
+        const angle = this.rng.range(0, Math.PI * 2);
+        const dist = this.rng.range(140, 220);
+        const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+        const my = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+        this.spawnPowerup('medkit', mx, my);
+      }
     }
 
     this.phase = 'playing';
@@ -434,8 +452,9 @@ export class GameSim {
       }
     }
 
-    // Check if level cleared (stationary electrode mines auto-detonate once all real threats fall)
+    // Check if level cleared (Campaign only; Survival & Rush run endlessly!)
     if (
+      this.mode === 'campaign' &&
       this.phase === 'playing' &&
       this.allSpawnsDone() &&
       this.enemies.every((e) => e.type === 'electrode')
@@ -893,8 +912,8 @@ export class GameSim {
       (p.overdriveTimer > 0 ? 1.38 : 1) *
       (p.hotSwapTimer > 0 ? 1.25 : 1);
     slot.fireCooldown = 1 / (def.fireRate * rofMult);
-    // Reflex Boost grants free ammo while active!
-    if (p.reflexBoostTimer <= 0) {
+    // Reflex Boost & Rush Mode grant infinite ammo!
+    if (p.reflexBoostTimer <= 0 && this.mode !== 'rush') {
       slot.clip--;
     }
     slot.shotCounter++;
@@ -1200,6 +1219,86 @@ export class GameSim {
   }
 
   private updateSpawners(dt: number): void {
+    if (this.mode === 'rush') {
+      this.endlessSpawnTimer -= dt;
+      if (this.endlessSpawnTimer <= 0 && this.enemies.length < MAX_ENEMIES) {
+        // Sweeping side-edge streams like classic Crimsonland Rush!
+        this.endlessSpawnTimer = Math.max(0.18, 0.42 - this.time * 0.002);
+        const sweep = Math.sin(this.time * 1.0) * 260;
+        const leftY = clamp(WORLD_H * 0.5 + sweep, 64, WORLD_H - 64);
+        const rightY = clamp(WORLD_H * 0.5 - sweep, 64, WORLD_H - 64);
+        const hpMult = 0.72 + this.time * 0.012;
+        const spdMult = 0.95 + Math.min(0.65, this.time * 0.008);
+        const leftE = this.spawnEnemy('swarmer', 'sides', 36, leftY);
+        leftE.hp = Math.round(ENEMY_DEFS.swarmer.hp * hpMult);
+        leftE.maxHp = leftE.hp;
+        leftE.speed = ENEMY_DEFS.swarmer.speed * spdMult * 1.15;
+        const rightE = this.spawnEnemy('grunt', 'sides', WORLD_W - 36, rightY);
+        rightE.hp = Math.round(ENEMY_DEFS.grunt.hp * hpMult);
+        rightE.maxHp = rightE.hp;
+        rightE.speed = ENEMY_DEFS.grunt.speed * spdMult;
+        this.lastProgressTime = this.levelTime;
+      }
+      return;
+    }
+
+    if (this.mode === 'survival') {
+      // Escalating continuous survival spawn rate
+      this.endlessSpawnTimer -= dt;
+      const gap = Math.max(0.11, 0.65 - this.time * 0.0025);
+      if (this.endlessSpawnTimer <= 0 && this.enemies.length < MAX_ENEMIES) {
+        this.endlessSpawnTimer = gap;
+        const pLvl = this.player.xpLevel;
+        this.levelNumber = Math.max(this.levelNumber, pLvl);
+        this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, this.levelNumber);
+        const r = this.rng.next();
+        let enemyType: EnemyId = 'grunt';
+        if (pLvl <= 2) {
+          enemyType = r < 0.72 ? 'grunt' : 'swarmer';
+        } else if (pLvl <= 5) {
+          enemyType = r < 0.4 ? 'grunt' : r < 0.65 ? 'swarmer' : r < 0.8 ? 'hulk' : r < 0.92 ? 'spitter' : 'brain';
+        } else {
+          enemyType =
+            r < 0.25
+              ? 'grunt'
+              : r < 0.45
+                ? 'swarmer'
+                : r < 0.6
+                  ? 'hulk'
+                  : r < 0.73
+                    ? 'enforcer'
+                    : r < 0.85
+                      ? 'stalker'
+                      : r < 0.94
+                        ? 'splitter'
+                        : 'brain';
+        }
+        this.spawnEnemy(enemyType, 'any');
+        this.lastProgressTime = this.levelTime;
+      }
+
+      // Periodic survivor / llama drops in Survival
+      this.endlessSurvivorTimer -= dt;
+      if (this.endlessSurvivorTimer <= 0 && this.survivors.length < 4) {
+        this.endlessSurvivorTimer = 15;
+        this.spawnSurvivor(this.rng.chance(0.45) ? 'llama' : 'human');
+      }
+
+      // Scripted milestone waves (Crimsonland style!)
+      if (!this.milestoneL5Spawned && this.player.xpLevel >= 5) {
+        this.milestoneL5Spawned = true;
+        for (let k = 0; k < 6; k++) {
+          this.spawnEnemy('grunt', 'sides');
+        }
+        this.spawnEnemy('brain', 'corners');
+      }
+      if (!this.milestoneL9Spawned && this.player.xpLevel >= 9) {
+        this.milestoneL9Spawned = true;
+        this.spawnEnemy('boss_overseer', 'top');
+      }
+      return;
+    }
+
     for (const s of this.spawns) {
       if (s.spawned >= s.count) continue;
       s.timer -= dt;
@@ -2153,7 +2252,10 @@ export class GameSim {
     // XP drop
     this.spawnXpGem(e.x, e.y, e.xp);
 
-    // Weapon & power-up drop chances (elites guarantee a drop; smart pistol drop boost early on!)
+    // Weapon & power-up drop chances (Rush has ZERO drops; elites guarantee a drop!)
+    if (this.mode === 'rush') {
+      return;
+    }
     const onlyHasPistol =
       this.player.slots.filter((s) => s !== null).length === 1 &&
       this.getActiveSlot().weaponId === 'pulse_pistol';

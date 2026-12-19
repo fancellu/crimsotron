@@ -374,7 +374,7 @@ export interface ShockwaveVisual {
   maxLife: number;
 }
 
-export type GameMode = 'campaign' | 'endless';
+export type GameMode = 'campaign' | 'survival' | 'rush';
 export type GamePhase =
   | 'playing'
   | 'awaiting_perk'

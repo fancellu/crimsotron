@@ -6,8 +6,12 @@ import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { GameSim } from './sim/GameSim';
 import { FIXED_DT, type GameMode } from './sim/types';
+import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
+
+const highScores = new HighScoreStore();
+let previousScreenBeforeScores: ScreenState = 'title';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const renderer = new WebGLRenderer(canvas);
@@ -84,7 +88,13 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1): void {
   renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
   screen = 'playing';
   music.setPlaying(true);
-  hud.showBanner(`SECTOR ${startLevel}`, sim.levelDef.name, 2.2, sim.levelDef.isBoss);
+  hud.setNewRecord(false);
+  hud.showBanner(
+    mode === 'rush' ? 'RUSH MODE' : mode === 'survival' ? 'SURVIVAL' : `SECTOR ${startLevel}`,
+    mode === 'rush' ? 'Survive! Endless Rifle!' : mode === 'survival' ? 'Escalating Arena!' : sim.levelDef.name,
+    2.2,
+    sim.levelDef.isBoss && mode === 'campaign'
+  );
   if (paramHoldPerk && withBot) {
     // Queue a perk pick after a moment so the modal pops up over active Sector combat
     setTimeout(() => {
@@ -150,6 +160,14 @@ const hud = new HudController({
     audio.unlock();
     startNewRun('campaign', true);
   },
+  onOpenScores: () => {
+    previousScreenBeforeScores = screen === 'scores' ? previousScreenBeforeScores : screen;
+    hud.setScoresMode(currentMode);
+    screen = 'scores';
+  },
+  onCloseScores: () => {
+    screen = previousScreenBeforeScores;
+  },
   onResume: () => {
     if (screen === 'playing') {
       paused = true;
@@ -167,9 +185,8 @@ const hud = new HudController({
   },
   onReturnTitle: () => returnToTitle(),
   onContinueEndless: () => {
-    sim.continueEndless();
-    screen = 'playing';
-    hud.showBanner(`SECTOR ${sim.levelNumber}`, sim.levelDef.name, 2.2, sim.levelDef.isBoss);
+    audio.unlock();
+    startNewRun('survival', false);
   },
   onSelectPerk: (idx) => {
     input.beginPostMenuGrace(0.22);
@@ -205,7 +222,7 @@ const hud = new HudController({
   },
   onSfxVolume: (v) => audio.setSfxVolume(v),
   onMusicVolume: (v) => audio.setMusicVolume(v),
-});
+}, highScores);
 
 syncSettings();
 
@@ -216,6 +233,8 @@ const menuNav = new MenuNavigator({
       screen = 'playing';
       music.setPlaying(true);
       input.beginPostMenuGrace(0.22);
+    } else if (screen === 'scores') {
+      screen = previousScreenBeforeScores;
     }
   },
   onActivate: () => {
@@ -287,9 +306,31 @@ function frame(now: number): void {
           } else if (sim.phase === 'victory') {
             screen = 'victory';
             music.setPlaying(false);
+            if (!botDemoActive) {
+              const isNew = highScores.record({
+                mode: sim.mode,
+                score: sim.telemetry.score,
+                duration: sim.telemetry.duration,
+                level: sim.telemetry.maxLevel,
+                kills: sim.telemetry.kills,
+                rescues: sim.telemetry.rescues,
+              });
+              hud.setNewRecord(isNew);
+            }
           } else if (sim.phase === 'game_over') {
             screen = 'game_over';
             music.setPlaying(false);
+            if (!botDemoActive) {
+              const isNew = highScores.record({
+                mode: sim.mode,
+                score: sim.telemetry.score,
+                duration: sim.telemetry.duration,
+                level: sim.telemetry.maxLevel,
+                kills: sim.telemetry.kills,
+                rescues: sim.telemetry.rescues,
+              });
+              hud.setNewRecord(isNew);
+            }
           } else if (screen === 'perk' && sim.phase === 'playing') {
             screen = 'playing';
           }
