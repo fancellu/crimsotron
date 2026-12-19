@@ -169,10 +169,10 @@ Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
 
 - [ ] **Physical controller playtest**: Verify live gamepad navigation across all dialogs, `LB`/`RB`/`D-Pad ◀▶`/`Y` weapon selection, `[X]` crate swap, `[B]` drop, and dual-rumble haptics on real hardware in Chrome.
 - [ ] **Touch-screen device playtest**: Test floating dual-sticks, action buttons, and perk card tapping on a real phone/tablet.
-- [x] **Persistent high-score leaderboard**: Save top Campaign, Survival & Rush runs to `localStorage` with a keyboard/controller-navigable `#scores-screen` modal.
+- [x] **Persistent high-score leaderboard**: Save top Campaign & Survival runs to `localStorage` with a keyboard/controller-navigable `#scores-screen` modal.
 - [ ] **Control remapping**: Allow custom keyboard keybinds and gamepad button mapping inside the Pause settings menu.
 - [ ] **Local 2-player co-op (optional)**: Keyboard + Gamepad or dual Gamepads with shared perks and revive/rescue chaos.
-- [x] **Rush mode & Survival mode**: Crimsonland-inspired endless-ammo Assault Rifle Rush mode (timed) and true Survival mode (continuous escalating spawning & milestones).
+- [x] **Survival mode**: Crimsonland-inspired true Survival mode (continuous escalating spawning & milestones; Rush mode removed in favor of richer build variety).
 
 ---
 
@@ -182,7 +182,7 @@ Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
 - [x] **Track B — Legendary Power-Ups**: Reflex Boost, Freeze (shatter!), Fireblast, Shock Chain, Energizer, Nuke, duration stacking & slow-mo buff drain.
 - [x] **Track C — Signature Weird Weapons**: Shrinkifier 5K, Splitter Gun, Seeker Swarm, and snowballing piercing pool on Helios Rail (17 total weapons).
 - [x] **Track D — Rule-Bending Perks**: Radioactive, Plaguebearer, Evil Eyes, Pyrokinetic, Long Distance Runner, Mr. Melee, Man Bomb (31 total perks).
-- [x] **Track E — Modes & High Scores**: True Survival mode, Rush mode, and persistent `localStorage` High Scores dialog.
+- [x] **Track E — Modes & High Scores**: True Survival mode and persistent `localStorage` High Scores dialog.
 - [x] **Track F — Earned Progression, Banked Perks & Quest Mode**:
   - [x] Non-blocking Crimsonland-style banked perks (`pendingPerks` stack up; top-right `"YOU HAVE A PERK · [TAB]"` / `[SELECT]` badge opens the perk modal on demand, `ESC`/`B` defers without losing or rerolling choices).
   - [x] Steeper earned XP curve (`220 + 140 * L^1.65`), tightened perk stacks & values (incl. `Sharpshooter` -5% RoF trade-off), and tightened weapon drop economy.

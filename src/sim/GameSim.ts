@@ -122,7 +122,7 @@ export class GameSim {
   constructor(config: GameSimConfig) {
     this.rng = createRng(config.seed);
     this.mode = config.mode ?? 'campaign';
-    this.perksDisabled = config.perksDisabled ?? this.mode === 'rush';
+    this.perksDisabled = config.perksDisabled ?? false;
     this.pistolOnly = config.pistolOnly ?? false;
     this.unlockedWeapons = config.unlockedWeapons ?? null;
     this.unlockedPerks = config.unlockedPerks ?? null;
@@ -149,13 +149,7 @@ export class GameSim {
     }
 
     this.player = this.createInitialPlayer();
-    if (this.mode === 'rush') {
-      const rushRifle = this.makeWeaponSlot('rapid_smg');
-      rushRifle.maxClip = 999;
-      rushRifle.clip = 999;
-      this.player.slots = [rushRifle, null, null];
-      this.player.activeSlot = 0;
-    } else if (this.mode === 'quest' && this.questDef) {
+    if (this.mode === 'quest' && this.questDef) {
       const startGun = this.makeWeaponSlot(this.questDef.startWeapon);
       this.player.slots = [startGun, null, null];
       this.player.activeSlot = 0;
@@ -360,7 +354,7 @@ export class GameSim {
     this.enemies = [];
     this.survivors = [];
 
-    // Populate spawn queue (Campaign & Quest; Survival & Rush use continuous escalating spawners)
+    // Populate spawn queue (Campaign & Quest; Survival uses continuous escalating spawner)
     if (this.mode === 'campaign' || this.mode === 'quest') {
       this.spawns = this.levelDef.groups.map((g) => ({
         enemy: g.enemy,
@@ -373,43 +367,41 @@ export class GameSim {
       }));
     } else {
       this.spawns = [];
-      this.endlessSpawnTimer = this.mode === 'rush' ? 0.3 : 0.45;
+      this.endlessSpawnTimer = 0.45;
     }
 
-    if (this.mode !== 'rush') {
-      // Spawn rescuable humans & cyber-llamas safely away from walls
-      for (let i = 0; i < this.levelDef.survivors; i++) {
-        this.spawnSurvivor('human');
-      }
-      for (let i = 0; i < this.levelDef.llamas; i++) {
-        this.spawnSurvivor('llama');
-      }
+    // Spawn rescuable humans & cyber-llamas safely away from walls
+    for (let i = 0; i < this.levelDef.survivors; i++) {
+      this.spawnSurvivor('human');
+    }
+    for (let i = 0; i < this.levelDef.llamas; i++) {
+      this.spawnSurvivor('llama');
+    }
 
-      // Free starter weapon drop: only on full-pool sandbox/bot runs OR Campaign Sector 1
-      const allowFreeDrop =
-        this.mode === 'campaign' &&
-        !this.pistolOnly &&
-        this.levelDef.starterWeaponDrop !== undefined &&
-        (this.unlockedWeapons === null || levelNum === 1);
-      if (allowFreeDrop && this.levelDef.starterWeaponDrop) {
-        const dropId =
-          this.unlockedWeapons && !this.unlockedWeapons.has(this.levelDef.starterWeaponDrop)
-            ? 'scattergun'
-            : this.levelDef.starterWeaponDrop;
-        const angle = this.rng.range(0, Math.PI * 2);
-        const dist = this.rng.range(110, 175);
-        const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
-        const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
-        this.spawnWeaponPickup(dropId, wx, wy, 0);
-      }
+    // Free starter weapon drop: only on full-pool sandbox/bot runs OR Campaign Sector 1
+    const allowFreeDrop =
+      this.mode === 'campaign' &&
+      !this.pistolOnly &&
+      this.levelDef.starterWeaponDrop !== undefined &&
+      (this.unlockedWeapons === null || levelNum === 1);
+    if (allowFreeDrop && this.levelDef.starterWeaponDrop) {
+      const dropId =
+        this.unlockedWeapons && !this.unlockedWeapons.has(this.levelDef.starterWeaponDrop)
+          ? 'scattergun'
+          : this.levelDef.starterWeaponDrop;
+      const angle = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(110, 175);
+      const wx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+      const wy = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+      this.spawnWeaponPickup(dropId, wx, wy, 0);
+    }
 
-      if (this.levelDef.spawnMedkit && this.mode !== 'quest') {
-        const angle = this.rng.range(0, Math.PI * 2);
-        const dist = this.rng.range(140, 220);
-        const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
-        const my = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
-        this.spawnPowerup('medkit', mx, my);
-      }
+    if (this.levelDef.spawnMedkit && this.mode !== 'quest') {
+      const angle = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(140, 220);
+      const mx = clamp(this.player.x + Math.cos(angle) * dist, 90, WORLD_W - 90);
+      const my = clamp(this.player.y + Math.sin(angle) * dist, 90, WORLD_H - 90);
+      this.spawnPowerup('medkit', mx, my);
     }
 
     this.phase = 'playing';
@@ -453,6 +445,9 @@ export class GameSim {
       this.levelClearTimer -= dt;
       this.updatePlayerMovement(dt * 0.65, input);
       this.updatePlayerWeapons(dt, { ...input, fire: false });
+      this.updateHazards(dt);
+      this.updateProjectiles(dt);
+      this.updateSurvivors(dt);
       this.updatePickups(dt);
       if (this.levelClearTimer <= 0) {
         if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
@@ -520,7 +515,7 @@ export class GameSim {
       }
     }
 
-    // Check if level / quest cleared (Campaign & Quest; Survival & Rush run endlessly!)
+    // Check if level / quest cleared (Campaign & Quest; Survival runs endlessly!)
     if (
       (this.mode === 'campaign' || this.mode === 'quest') &&
       this.phase === 'playing' &&
@@ -1005,8 +1000,8 @@ export class GameSim {
       (p.overdriveTimer > 0 ? 1.38 : 1) *
       (p.hotSwapTimer > 0 ? 1.25 : 1);
     slot.fireCooldown = 1 / (def.fireRate * rofMult);
-    // Reflex Boost & Rush Mode grant infinite ammo!
-    if (p.reflexBoostTimer <= 0 && this.mode !== 'rush') {
+    // Reflex Boost grants infinite ammo!
+    if (p.reflexBoostTimer <= 0) {
       slot.clip--;
     }
     slot.shotCounter++;
@@ -1312,29 +1307,6 @@ export class GameSim {
   }
 
   private updateSpawners(dt: number): void {
-    if (this.mode === 'rush') {
-      this.endlessSpawnTimer -= dt;
-      if (this.endlessSpawnTimer <= 0 && this.enemies.length < MAX_ENEMIES) {
-        // Sweeping side-edge streams like classic Crimsonland Rush!
-        this.endlessSpawnTimer = Math.max(0.18, 0.42 - this.time * 0.002);
-        const sweep = Math.sin(this.time * 1.0) * 260;
-        const leftY = clamp(WORLD_H * 0.5 + sweep, 64, WORLD_H - 64);
-        const rightY = clamp(WORLD_H * 0.5 - sweep, 64, WORLD_H - 64);
-        const hpMult = 0.72 + this.time * 0.012;
-        const spdMult = 0.95 + Math.min(0.65, this.time * 0.008);
-        const leftE = this.spawnEnemy('swarmer', 'sides', 36, leftY);
-        leftE.hp = Math.round(ENEMY_DEFS.swarmer.hp * hpMult);
-        leftE.maxHp = leftE.hp;
-        leftE.speed = ENEMY_DEFS.swarmer.speed * spdMult * 1.15;
-        const rightE = this.spawnEnemy('grunt', 'sides', WORLD_W - 36, rightY);
-        rightE.hp = Math.round(ENEMY_DEFS.grunt.hp * hpMult);
-        rightE.maxHp = rightE.hp;
-        rightE.speed = ENEMY_DEFS.grunt.speed * spdMult;
-        this.lastProgressTime = this.levelTime;
-      }
-      return;
-    }
-
     if (this.mode === 'survival') {
       // Escalating continuous survival spawn rate (deliberate start, ramping into chaos)
       this.endlessSpawnTimer -= dt;
@@ -2366,10 +2338,7 @@ export class GameSim {
     // XP drop
     this.spawnXpGem(e.x, e.y, e.xp);
 
-    // Weapon & power-up drop chances (Rush has ZERO drops; tighter earned weapon economy!)
-    if (this.mode === 'rush') {
-      return;
-    }
+    // Weapon & power-up drop chances (tighter earned weapon economy!)
     const onlyHasPistol =
       this.player.slots.filter((s) => s !== null).length === 1 &&
       this.getActiveSlot().weaponId === 'pulse_pistol';

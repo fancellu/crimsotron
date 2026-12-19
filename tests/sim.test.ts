@@ -4,7 +4,7 @@ import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
 import { QUESTS, STARTER_PERKS, STARTER_WEAPONS } from '../src/sim/data/quests';
 import { rollPerkChoices } from '../src/sim/data/perks';
 import { FIXED_DT, emptyInput } from '../src/sim/types';
-import { HighScoreStore, formatRushTime } from '../src/ui/HighScores';
+import { HighScoreStore, formatTime } from '../src/ui/HighScores';
 import { ProgressionStore } from '../src/ui/ProgressionStore';
 
 describe('GameSim core mechanics', () => {
@@ -448,34 +448,24 @@ describe('GameSim core mechanics', () => {
     expect(sim.projectiles.length).toBeGreaterThanOrEqual(12);
   });
 
-  it('Track E: Survival spawns continuously, Rush uses endless rifle with no perks, HighScoreStore sorts', () => {
+  it('Track E: Survival spawns continuously and HighScoreStore sorts properly', () => {
     // 1. Survival mode spawns continuously without wave clear
     const surv = new GameSim({ seed: 701, mode: 'survival' });
     for (let i = 0; i < 120; i++) surv.step(FIXED_DT, emptyInput());
     expect(surv.phase).toBe('playing');
     expect(surv.enemies.length).toBeGreaterThan(0);
 
-    // 2. Rush mode: infinite ammo, zero perks, sweeping side-edge spawns
-    const rush = new GameSim({ seed: 702, mode: 'rush' });
-    expect(rush.perksDisabled).toBe(true);
-    const startClip = rush.getActiveSlot().clip;
-    for (let i = 0; i < 40; i++) {
-      rush.step(FIXED_DT, { ...emptyInput(), fire: true });
-    }
-    expect(rush.getActiveSlot().clip).toBe(startClip);
-    expect(rush.enemies.length).toBeGreaterThan(0);
-
-    // 3. HighScoreStore sorting & formatting
+    // 2. HighScoreStore sorting & time formatting
     const store = new HighScoreStore(false);
     expect(store.record({ mode: 'campaign', score: 1000, duration: 30, level: 2, kills: 10, rescues: 1 })).toBe(true);
     expect(store.record({ mode: 'campaign', score: 2500, duration: 60, level: 4, kills: 30, rescues: 2 })).toBe(true);
     expect(store.record({ mode: 'campaign', score: 500, duration: 10, level: 1, kills: 4, rescues: 0 })).toBe(false);
     expect(store.getModeScores('campaign')[0]!.score).toBe(2500);
 
-    expect(store.record({ mode: 'rush', score: 0, duration: 42.5, level: 1, kills: 20, rescues: 0 })).toBe(true);
-    expect(store.record({ mode: 'rush', score: 0, duration: 95.25, level: 1, kills: 55, rescues: 0 })).toBe(true);
-    expect(store.getModeScores('rush')[0]!.duration).toBe(95.25);
-    expect(formatRushTime(95.25)).toBe('01:35.25');
+    expect(store.record({ mode: 'survival', score: 3000, duration: 42.5, level: 2, kills: 20, rescues: 0 })).toBe(true);
+    expect(store.record({ mode: 'survival', score: 8500, duration: 95.25, level: 5, kills: 55, rescues: 0 })).toBe(true);
+    expect(store.getModeScores('survival')[0]!.score).toBe(8500);
+    expect(formatTime(95.25)).toBe('01:35.25');
   });
 
   it('Quest Mode: enforces starter unlock gates, unlocks weapons/perks on clear, and accelerates idle waves', () => {
@@ -542,5 +532,43 @@ describe('GameSim core mechanics', () => {
     accelSim.levelTime = 2.0;
     for (let i = 0; i < 140; i++) accelSim.step(FIXED_DT, emptyInput());
     expect(accelSim.spawns[1]!.timer).toBeLessThan(2);
+  });
+
+  it('continues moving and expiring in-flight projectiles during level_clear phase', () => {
+    const sim = new GameSim({ seed: 901, mode: 'campaign' });
+    sim.spawns = [];
+    sim.enemies = [];
+    sim.phase = 'level_clear';
+    sim.levelClearTimer = 2.0;
+    sim.projectiles = [
+      {
+        id: 1,
+        owner: 'player',
+        weaponId: 'pulse_pistol',
+        damageType: 'bullet',
+        x: 640,
+        y: 420,
+        vx: 500,
+        vy: 0,
+        radius: 4,
+        damage: 20,
+        life: 0.25,
+        maxLife: 0.25,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#ffe875',
+        size: 4,
+      },
+    ];
+
+    sim.step(FIXED_DT, emptyInput());
+    expect(sim.projectiles.length).toBe(1);
+    expect(sim.projectiles[0]!.x).toBeGreaterThan(645);
+
+    // Advance past projectile lifetime — projectile should expire cleanly
+    for (let i = 0; i < 20; i++) sim.step(FIXED_DT, emptyInput());
+    expect(sim.projectiles.length).toBe(0);
   });
 });

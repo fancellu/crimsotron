@@ -2,7 +2,7 @@ export type ScoreMode = keyof HighScoreBoard;
 
 export interface HighScoreEntry {
   mode: ScoreMode;
-  score: number; // Campaign/Survival = points, Rush = centiseconds (or ms)
+  score: number;
   duration: number; // seconds
   level: number;
   kills: number;
@@ -13,17 +13,16 @@ export interface HighScoreEntry {
 export interface HighScoreBoard {
   campaign: HighScoreEntry[];
   survival: HighScoreEntry[];
-  rush: HighScoreEntry[];
 }
 
 const STORAGE_KEY = 'crimsotron_highscores_v1';
 const MAX_ENTRIES = 5;
 
 function emptyBoard(): HighScoreBoard {
-  return { campaign: [], survival: [], rush: [] };
+  return { campaign: [], survival: [] };
 }
 
-export function formatRushTime(seconds: number): string {
+export function formatTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
   const secs = Math.floor(safe % 60);
@@ -47,7 +46,6 @@ export class HighScoreStore {
       return {
         campaign: Array.isArray(parsed.campaign) ? parsed.campaign.slice(0, MAX_ENTRIES) : [],
         survival: Array.isArray(parsed.survival) ? parsed.survival.slice(0, MAX_ENTRIES) : [],
-        rush: Array.isArray(parsed.rush) ? parsed.rush.slice(0, MAX_ENTRIES) : [],
       };
     } catch {
       return emptyBoard();
@@ -80,14 +78,10 @@ export class HighScoreStore {
       date: new Date().toISOString().slice(0, 10),
     };
     const list = [...this.board[entry.mode], full];
-    list.sort((a, b) =>
-      entry.mode === 'rush' ? b.duration - a.duration : b.score - a.score
-    );
+    list.sort((a, b) => b.score - a.score);
     const trimmed = list.slice(0, MAX_ENTRIES);
     const prevTop = this.board[entry.mode][0];
-    const isNewBest =
-      !prevTop ||
-      (entry.mode === 'rush' ? full.duration > prevTop.duration : full.score > prevTop.score);
+    const isNewBest = !prevTop || full.score > prevTop.score;
     this.board[entry.mode] = trimmed;
     this.save();
     return isNewBest;

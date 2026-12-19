@@ -11,7 +11,7 @@ import { ALL_WEAPON_IDS, WEAPON_DEFS } from '../sim/data/weapons';
 import { MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
-import { formatRushTime, type HighScoreStore, type ScoreMode } from './HighScores';
+import { formatTime, type HighScoreStore, type ScoreMode } from './HighScores';
 import type { ProgressionStore, QuestClearResult } from './ProgressionStore';
 
 export type ScreenState =
@@ -191,7 +191,6 @@ export class HudController {
     document.getElementById('btn-play-quests')?.addEventListener('click', () => this.cb.onOpenQuests());
     document.getElementById('btn-play-campaign')?.addEventListener('click', () => this.cb.onStartGame('campaign'));
     document.getElementById('btn-play-survival')?.addEventListener('click', () => this.cb.onStartGame('survival'));
-    document.getElementById('btn-play-rush')?.addEventListener('click', () => this.cb.onStartGame('rush'));
     document.getElementById('btn-high-scores')?.addEventListener('click', () => this.cb.onOpenScores());
     document.getElementById('btn-end-scores')?.addEventListener('click', () => this.cb.onOpenScores());
     document.getElementById('btn-scores-back')?.addEventListener('click', () => this.cb.onCloseScores());
@@ -219,7 +218,7 @@ export class HudController {
         this.renderQuests();
       });
     });
-    (['campaign', 'survival', 'rush'] as const).forEach((m) => {
+    (['campaign', 'survival'] as const).forEach((m) => {
       document.getElementById(`tab-${m}`)?.addEventListener('click', () => {
         this.scoresTab = m;
         this.renderScores();
@@ -304,7 +303,7 @@ export class HudController {
             : '#22f3ff';
         const rewardLabel = q.unlockWeapon ? `★ GUN: ${rewardName}` : `★ PERK: ${rewardName}`;
         const statusHtml = best !== null
-          ? `<span class="quest-time">✓ ${formatRushTime(best)}</span>`
+          ? `<span class="quest-time">✓ ${formatTime(best)}</span>`
           : unlocked
             ? `<span class="quest-num">READY</span>`
             : `<span class="quest-lock">LOCKED</span>`;
@@ -402,7 +401,7 @@ export class HudController {
   }
 
   private renderScores(): void {
-    (['campaign', 'survival', 'rush'] as const).forEach((m) => {
+    (['campaign', 'survival'] as const).forEach((m) => {
       document.getElementById(`tab-${m}`)?.classList.toggle('active', m === this.scoresTab);
     });
     if (!this.highScores) {
@@ -416,12 +415,8 @@ export class HudController {
     }
     this.scoresListEl.innerHTML = list
       .map((entry, idx) => {
-        const primary =
-          this.scoresTab === 'rush' ? formatRushTime(entry.duration) : entry.score.toLocaleString();
-        const meta =
-          this.scoresTab === 'rush'
-            ? `${entry.kills} kills · ${entry.date}`
-            : `Sec ${entry.level} · ${entry.kills} kills · ${entry.date}`;
+        const primary = entry.score.toLocaleString();
+        const meta = `Sec ${entry.level} · ${entry.kills} kills · ${entry.date}`;
         return `<div class="score-row"><span class="rank">#${idx + 1}</span><span class="val">${primary}</span><span class="meta">${meta}</span></div>`;
       })
       .join('');
@@ -493,9 +488,7 @@ export class HudController {
     this.levelBadge.textContent = `LV ${p.xpLevel}`;
 
     this.scoreText.textContent =
-      sim.mode === 'rush' || sim.mode === 'quest'
-        ? formatRushTime(sim.mode === 'quest' ? sim.levelTime : sim.time)
-        : p.score.toLocaleString();
+      sim.mode === 'quest' ? formatTime(sim.levelTime) : p.score.toLocaleString();
 
     // Non-blocking Crimsonland-style banked perk badge
     const showPerkReady = screen === 'playing' && !sim.perksDisabled && p.pendingPerks > 0;
@@ -518,13 +511,9 @@ export class HudController {
       this.comboText.classList.add('hidden');
     }
 
-    if (sim.mode === 'rush') {
-      this.sectorText.textContent = 'RUSH MODE';
-      this.sectorSub.textContent = 'ENDLESS RIFLE · NO PERKS';
-      this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
-    } else if (sim.mode === 'survival') {
+    if (sim.mode === 'survival') {
       this.sectorText.textContent = 'SURVIVAL';
-      this.sectorSub.textContent = `LV ${p.xpLevel} · ${formatRushTime(sim.time)}`;
+      this.sectorSub.textContent = `LV ${p.xpLevel} · ${formatTime(sim.time)}`;
       this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
     } else if (sim.mode === 'quest' && sim.questDef) {
       this.sectorText.textContent = `QUEST ${sim.questDef.id}`;
@@ -641,7 +630,7 @@ export class HudController {
         const finalTime = t.questFinalTime ?? t.duration;
         const bonus = t.questTimeBonus ?? 0;
         this.endStats.innerHTML = `
-          <div class="stat-box"><span>FINAL TIME</span><strong>${formatRushTime(finalTime)}</strong></div>
+          <div class="stat-box"><span>FINAL TIME</span><strong>${formatTime(finalTime)}</strong></div>
           <div class="stat-box"><span>TIME BONUS</span><strong>-${bonus.toFixed(1)}s</strong></div>
           <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
           <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
@@ -649,10 +638,8 @@ export class HudController {
           <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
         `;
       } else {
-        const scoreVal = sim.mode === 'rush' ? formatRushTime(t.duration) : t.score.toLocaleString();
-        const scoreLabel = sim.mode === 'rush' ? 'TIME' : 'SCORE';
         this.endStats.innerHTML = `
-          <div class="stat-box"><span>${scoreLabel}</span><strong>${scoreVal}</strong></div>
+          <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
           <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
           <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
           <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>

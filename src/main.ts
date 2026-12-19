@@ -111,8 +111,8 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
     hud.showBanner(`QUEST ${sim.questDef.id}`, sim.questDef.title, 2.2, sim.levelDef.isBoss);
   } else {
     hud.showBanner(
-      mode === 'rush' ? 'RUSH MODE' : mode === 'survival' ? 'SURVIVAL' : `SECTOR ${startLevel}`,
-      mode === 'rush' ? 'Survive! Endless Rifle!' : mode === 'survival' ? 'Escalating Arena!' : sim.levelDef.name,
+      mode === 'survival' ? 'SURVIVAL' : `SECTOR ${startLevel}`,
+      mode === 'survival' ? 'Escalating Arena!' : sim.levelDef.name,
       2.2,
       sim.levelDef.isBoss && mode === 'campaign'
     );
