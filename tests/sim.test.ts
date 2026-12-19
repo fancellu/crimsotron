@@ -669,4 +669,73 @@ describe('GameSim core mechanics', () => {
     expect(sim.player.prevX).toBe(startPlayerX);
     expect(sim.player.x).toBeGreaterThan(startPlayerX);
   });
+
+  it('Follow-up #13: Shrinkifier pop sets hp=0 so trailing projectile cannot hit removed enemy', () => {
+    const sim = new GameSim({ seed: 913 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    const target = sim.spawnEnemy('grunt', 'any', 640, 420);
+    target.hp = 200;
+    target.maxHp = 200;
+    target.scale = 0.5; // One Shrinkifier hit (0.5 * 0.74 = 0.37 < 0.45) pops it while hp > 0
+
+    sim.projectiles = [
+      {
+        id: 1,
+        owner: 'player',
+        weaponId: 'shrinkifier',
+        damageType: 'timeslow',
+        x: 640,
+        y: 420,
+        prevX: 640,
+        prevY: 420,
+        vx: 100,
+        vy: 0,
+        radius: 6,
+        damage: 10,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#a78bfa',
+        size: 6,
+        isShrink: true,
+        dead: false,
+      },
+      {
+        id: 2,
+        owner: 'player',
+        weaponId: 'pulse_pistol',
+        damageType: 'bullet',
+        x: 640,
+        y: 420,
+        prevX: 640,
+        prevY: 420,
+        vx: 100,
+        vy: 0,
+        radius: 6,
+        damage: 25,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#ffe875',
+        size: 5,
+        dead: false,
+      },
+    ];
+
+    const events = sim.step(FIXED_DT, emptyInput());
+    expect(events.some((ev) => ev.type === 'shrink_pop')).toBe(true);
+    expect(events.filter((ev) => ev.type === 'hit').length).toBe(1);
+    expect(target.hp).toBe(0);
+    expect(sim.enemies.length).toBe(0);
+    expect(sim.projectiles.length).toBe(1);
+    expect(sim.projectiles[0]!.id).toBe(2);
+  });
 });

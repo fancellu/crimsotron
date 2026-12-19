@@ -222,3 +222,53 @@ The result is still deterministic, but it is a latent bug. Fix it by marking pro
 - [x] **#9:** render interpolation (`prevX`/`prevY` + `accumulator / FIXED_DT`) for player, enemies, projectiles, and survivors.
 
 *Minor optional follow-ups left as-is:* digit-atlas text drawing (`#6`), shader-side Y-flip + `texStorage2D` (`#8`), and reusing `this.events` (`#12`).
+
+---
+
+## Follow-up review of the fixes (commit `fbf4ed1`)
+
+**Checks run:** `tsc --noEmit` is clean, all 23 unit tests pass, and `npm run balance -- 10` passes every balance and invariant gate. Items 1–12 are addressed as described above. The re-check found three new issues:
+
+| # | Status | Severity | Area | Finding | Effort |
+| --- | --- | --- | --- | --- | --- |
+| 13 | [x] | Medium | Sim | Enemies removed while `hp > 0` stay in the spatial grid for the rest of the step and can still be hit (regression from #7) | S |
+| 14 | [x] | Low | Frame pacing | `renderAlpha` is forced to 1 during hitstop, pause and the perk screen, so sprites snap back for one frame when those states end | S |
+| 15 | [x] | Low | DOM | The owned-perks chips only redraw when the distinct count or total changes, so they can show the previous run's perks | S |
+
+## 13. [x] Removed enemies are still hittable for the rest of the step (Medium, regression)
+
+**Where:**
+
+- The grid is built once per step and skips only enemies with `hp <= 0`. See `rebuildEnemyGrid` and `queryEnemiesInCircle` in [src/sim/GameSim.ts](src/sim/GameSim.ts).
+- Three kill paths call `killEnemy` while the enemy's `hp` is still above zero:
+  - Shrinkifier pop ([src/sim/GameSim.ts:2253](src/sim/GameSim.ts#L2253))
+  - Energizer chomp ([src/sim/GameSim.ts:2793](src/sim/GameSim.ts#L2793))
+  - Electrode contact ([src/sim/GameSim.ts:2820](src/sim/GameSim.ts#L2820))
+
+`killEnemy` splices the enemy out of `this.enemies`, but it stays in the grid with positive `hp`.
+
+**Impact:** the Shrinkifier pop happens inside `updateProjectiles`, so later projectiles in the same step can hit the removed enemy. Each such hit:
+
+- uses up the projectile's pierce or the projectile itself
+- emits extra `hit` events and damage telemetry
+- can trigger synergies, including the toxic-blast AoE
+
+The Energizer and electrode cases happen in `updateEnemies`, so for the rest of that step the removed enemy can still push its neighbours through separation. The old projectile loop iterated `this.enemies` directly, so none of this could happen before #7.
+
+**Fix:** set `e.hp = 0` at the top of `killEnemy` ([src/sim/GameSim.ts:2521](src/sim/GameSim.ts#L2521)), or add a `dead` flag that grid queries skip.
+
+## 14. [x] Interpolation snaps back after hitstop, pause and the perk screen (Low)
+
+**Where:** the `renderAlpha` calculation in [src/main.ts](src/main.ts).
+
+During hitstop, pause or the perk screen, `renderAlpha` is forced to 1. When the state ends, it drops back to `accumulator / FIXED_DT`, and entities jump backwards by up to one sim step for a single frame. That is the kind of stutter #9 set out to remove, and hitstop triggers it regularly.
+
+**Fix:** always use `accumulator / FIXED_DT`. The accumulator is frozen in all three states, so the display stays still during them and nothing jumps when they end. *(Also explicitly froze `accumulator` during human perk selection and reset it on new runs so `accumulator / FIXED_DT` stays steady without sawtooth jitter.)*
+
+## 15. [x] Owned-perks chips can show stale perks across runs (Low)
+
+**Where:** `renderOwnedPerks` in [src/ui/HudController.ts:955-966](src/ui/HudController.ts#L955-L966).
+
+The chips are only re-rendered when the number of distinct perks or the total stack count changes. `HudController` persists across runs, so if a new run starts with the same counts as the last state but different perks, the old chips stay up. Bot-demo loadouts and quest starter perks make this likely.
+
+**Fix:** add a run identity to the signature (for example the `GameSim` instance or its seed), or have the sim expose a `perksVersion` counter that increments on every perk change.

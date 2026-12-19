@@ -2521,6 +2521,7 @@ export class GameSim {
   private killEnemy(e: EnemyState, damageType: DamageType): void {
     const idx = this.enemies.indexOf(e);
     if (idx < 0) return;
+    e.hp = 0;
     this.enemies.splice(idx, 1);
 
     // Drop and free any survivor this enemy was carrying!

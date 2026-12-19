@@ -114,6 +114,7 @@ export class HudController {
   private readonly muteBtn: HTMLButtonElement;
 
   private lastPerkSignature = '';
+  private lastOwnedPerksSim: GameSim | null = null;
   private lastOwnedPerksKeyCount = -1;
   private lastOwnedPerksTotal = -1;
   private lastPauseUnlocksSignature = '';
@@ -963,7 +964,14 @@ export class HudController {
         total += c;
       }
     }
-    if (keyCount === this.lastOwnedPerksKeyCount && total === this.lastOwnedPerksTotal) return;
+    if (
+      sim === this.lastOwnedPerksSim &&
+      keyCount === this.lastOwnedPerksKeyCount &&
+      total === this.lastOwnedPerksTotal
+    ) {
+      return;
+    }
+    this.lastOwnedPerksSim = sim;
     this.lastOwnedPerksKeyCount = keyCount;
     this.lastOwnedPerksTotal = total;
 

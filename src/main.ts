@@ -28,6 +28,7 @@ let botDemoActive = true; // Title screen runs Live Bot Attract Mode!
 let sim = new GameSim({ seed: Date.now() & 0xfffffff, mode: 'campaign' });
 let demoBot = new BalanceBot(BOT_PROFILES.expert!, Date.now() & 0xfffffff);
 let paused = false;
+let accumulator = 0;
 let currentMode: GameMode = 'campaign';
 
 renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
@@ -89,6 +90,7 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
   }
   botDemoActive = withBot;
   paused = false;
+  accumulator = 0;
   const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
   sim = new GameSim({
     seed,
@@ -133,6 +135,7 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
 
 function returnToTitle(): void {
   paused = false;
+  accumulator = 0;
   botDemoActive = true;
   const seed = (Date.now() ^ 0x51a7) >>> 0;
   sim = new GameSim({ seed, mode: 'campaign' });
@@ -384,13 +387,17 @@ window.addEventListener('resize', () => {
 });
 
 let lastTime = performance.now();
-let accumulator = 0;
 
 function frame(now: number): void {
   const rawDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
 
-  if (!paused && (screen === 'title' || screen === 'playing' || screen === 'perk')) {
+  const shouldStepSim =
+    !paused &&
+    (screen === 'title' ||
+      screen === 'playing' ||
+      (screen === 'perk' && botDemoActive && !paramHoldPerk));
+  if (shouldStepSim) {
     // Hitstop briefly freezes sim for crunchy big-hit feel
     if (renderer.scene.hitstopTimer > 0) {
       renderer.scene.updateEffects(rawDt, sim);
@@ -498,10 +505,7 @@ function frame(now: number): void {
     }
   }
 
-  const renderAlpha =
-    !paused && (screen === 'title' || screen === 'playing') && renderer.scene.hitstopTimer <= 0
-      ? Math.max(0, Math.min(1, accumulator / FIXED_DT))
-      : 1;
+  const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
   renderer.render(sim, screen === 'playing' && !botDemoActive, input.activeDevice, renderAlpha);
   hud.update(
     sim,
