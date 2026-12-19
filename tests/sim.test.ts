@@ -227,4 +227,46 @@ describe('GameSim core mechanics', () => {
     expect(sim.survivors.length).toBe(0);
     expect(sim.enemies.some((e) => e.type === 'prog')).toBe(true);
   });
+
+  it('Track A: builds accuracy bloom on sustained fire and locks it with Sharpshooter', () => {
+    const sim = new GameSim({ seed: 301 });
+    sim.player.slots[0] = sim.makeWeaponSlot('rapid_smg');
+    sim.player.activeSlot = 0;
+    sim.spawnEnemy('hulk', 'any', 900, 420);
+
+    for (let i = 0; i < 25; i++) {
+      sim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    }
+    expect(sim.player.spreadBloom).toBeGreaterThan(0.04);
+
+    // Sharpshooter pins bloom immediately to 0
+    sim.player.perks.sharpshooter = 1;
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(sim.player.spreadBloom).toBe(0);
+  });
+
+  it('Track A: spawns flanking curl-in bearings and rare elite variants on Sector 2+', () => {
+    const sim = new GameSim({ seed: 302, startLevel: 2 });
+    sim.enemies = [];
+    sim.spawns = [];
+    let elites = 0;
+    for (let i = 0; i < 120; i++) {
+      const e = sim.spawnEnemy('swarmer', 'any', 300, 300);
+      expect(e.flankBearing).toBeGreaterThanOrEqual(0);
+      expect(e.flankBearing).toBeLessThanOrEqual(Math.PI * 2);
+      if (e.variant) {
+        elites++;
+        expect(e.scale).toBeGreaterThan(1.1);
+      }
+    }
+    expect(elites).toBeGreaterThan(0);
+
+    // Verify flanking curves a distant chaser slightly off the straight line to the player
+    const chaser = sim.spawnEnemy('swarmer', 'any', sim.player.x + 300, sim.player.y);
+    chaser.flankBearing = Math.PI * 0.5; // curl downward
+    chaser.vx = 0;
+    chaser.vy = 0;
+    for (let i = 0; i < 10; i++) sim.step(FIXED_DT, emptyInput());
+    expect(chaser.vy).toBeGreaterThan(5);
+  });
 });

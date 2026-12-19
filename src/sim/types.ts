@@ -176,9 +176,12 @@ export interface PlayerState {
   rescueComboTimer: number;
   nearbyWeaponPickupId: number | null;
   weaponDropsUsed: number;
+  spreadBloom: number;
 }
 
 export type InputDevice = 'kbm' | 'gamepad' | 'touch';
+
+export type EnemyVariant = 'crimson' | 'cobalt' | 'gold';
 
 export interface EnemyState {
   id: number;
@@ -219,6 +222,10 @@ export interface EnemyState {
   noSplit: boolean;
   // Abduction
   carryingSurvivorId: number | null;
+  // Track A: flanking curl-in + elite variants
+  variant?: EnemyVariant;
+  scale: number;
+  flankBearing: number;
 }
 
 export interface ProjectileState {

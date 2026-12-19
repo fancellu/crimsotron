@@ -163,6 +163,7 @@ export class GameSim {
       rescueComboTimer: 0,
       nearbyWeaponPickupId: null,
       weaponDropsUsed: 0,
+      spreadBloom: 0,
     };
   }
 
@@ -549,6 +550,13 @@ export class GameSim {
       if (p.rescueComboTimer === 0) p.rescueCombo = 0;
     }
 
+    // Track A: accuracy bloom recovery (Sharpshooter pins spread bloom to zero)
+    if (this.perkLevel('sharpshooter') > 0) {
+      p.spreadBloom = 0;
+    } else if (p.spreadBloom > 0) {
+      p.spreadBloom = Math.max(0, p.spreadBloom - 0.38 * dt);
+    }
+
     const regen = this.perkLevel('regeneration');
     if (regen > 0 && p.hp > 0 && p.hp < p.maxHp) {
       p.regenAccum += regen * 2.2 * dt;
@@ -848,8 +856,12 @@ export class GameSim {
     } else if (def.special === 'rail_beam') {
       this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, def.color, def.knockback);
     } else {
+      const hasSharp = this.perkLevel('sharpshooter') > 0;
+      const baseSpread = hasSharp ? def.spread * 0.5 : def.spread;
+      const effectiveSpread = def.special === 'flame' ? baseSpread : baseSpread + (hasSharp ? 0 : p.spreadBloom);
+
       for (let i = 0; i < def.pellets; i++) {
-        const angle = p.aimAngle + this.rng.range(-def.spread, def.spread);
+        const angle = p.aimAngle + this.rng.range(-effectiveSpread, effectiveSpread);
         const speed = def.projectileSpeed * this.rng.range(0.94, 1.06);
         const isChronoBubbleShot = def.special === 'chrono_bubble' && slot.shotCounter % 4 === 0 && i === 0;
 
@@ -894,6 +906,11 @@ export class GameSim {
 
     if (slot.clip <= 0) {
       this.startReload(slot);
+    }
+
+    // Track A: add sustained-fire accuracy bloom (flamers ignore bloom; Sharpshooter locks it)
+    if (def.special !== 'flame' && this.perkLevel('sharpshooter') === 0) {
+      p.spreadBloom = Math.min(0.34, p.spreadBloom + Math.min(0.11, def.spread * 0.65 + 0.015));
     }
   }
 
@@ -1178,8 +1195,46 @@ export class GameSim {
       }
     }
 
-    const hp = Math.round(def.hp * this.levelDef.hpScale);
+    let hp = Math.round(def.hp * this.levelDef.hpScale);
     const speed = def.speed * this.levelDef.speedScale;
+    let xp = def.xp;
+    let score = def.score;
+    let radius = def.radius;
+    let scale = 1;
+    let variant: EnemyState['variant'] = undefined;
+
+    // Track A: rare glowing elite / giant variants on Sector 2+
+    if (
+      this.levelNumber >= 2 &&
+      !def.tags.includes('boss') &&
+      type !== 'electrode' &&
+      type !== 'nest'
+    ) {
+      const r = this.rng.next();
+      if (r < 0.012) {
+        variant = 'gold';
+        hp = Math.round(hp * 2.5);
+        xp = Math.round(xp * 4.0);
+        score = Math.round(score * 3.5);
+        scale = 1.38;
+        radius = Math.round(radius * 1.24);
+      } else if (r < 0.037) {
+        variant = 'cobalt';
+        hp = Math.round(hp * 1.8);
+        xp = Math.round(xp * 2.8);
+        score = Math.round(score * 2.4);
+        scale = 1.24;
+        radius = Math.round(radius * 1.15);
+      } else if (r < 0.077) {
+        variant = 'crimson';
+        hp = Math.round(hp * 1.5);
+        xp = Math.round(xp * 2.0);
+        score = Math.round(score * 1.8);
+        scale = 1.18;
+        radius = Math.round(radius * 1.1);
+      }
+    }
+
     const e: EnemyState = {
       id: this.nextId++,
       type,
@@ -1187,13 +1242,13 @@ export class GameSim {
       y: clamp(y, 30, WORLD_H - 30),
       vx: 0,
       vy: 0,
-      radius: def.radius,
+      radius,
       hp,
       maxHp: hp,
       speed,
       damage: def.damage,
-      xp: def.xp,
-      score: def.score,
+      xp,
+      score,
       tags: def.tags,
       age: 0,
       animPhase: this.rng.range(0, Math.PI * 2),
@@ -1216,6 +1271,9 @@ export class GameSim {
       lastDamageType: 'bullet',
       noSplit: false,
       carryingSurvivorId: null,
+      variant,
+      scale,
+      flankBearing: this.rng.range(0, Math.PI * 2),
     };
     this.enemies.push(e);
 
@@ -1884,11 +1942,17 @@ export class GameSim {
     // XP drop
     this.spawnXpGem(e.x, e.y, e.xp);
 
-    // Weapon & power-up drop chances
+    // Weapon & power-up drop chances (elites guarantee a drop!)
     if (isBoss) {
       this.spawnPowerup('medkit', e.x - 24, e.y);
       if (!this.pistolOnly) {
         this.spawnWeaponPickup(this.rollWeaponDrop(), e.x + 24, e.y, 0);
+      }
+    } else if (e.variant) {
+      if (!this.pistolOnly && this.rng.chance(0.5)) {
+        this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
+      } else {
+        this.spawnPowerup(this.rollPowerup(), e.x, e.y);
       }
     } else if (!this.pistolOnly && this.rng.chance(this.levelNumber === 1 ? 0.14 : 0.085)) {
       this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
@@ -2201,9 +2265,18 @@ export class GameSim {
           }
         }
 
-        // Grunt, Swarmer, Hulk, Prog, Splitter
-        e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 6);
-        e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 6);
+        // Track A: Crimsonland-inspired 85% flanking "curl-in" steering
+        let targetX = p.x;
+        let targetY = p.y;
+        if (dist > 45 && dist < 640) {
+          targetX = p.x + Math.cos(e.flankBearing) * dist * 0.72;
+          targetY = p.y + Math.sin(e.flankBearing) * dist * 0.72;
+        }
+        const fdx = targetX - e.x;
+        const fdy = targetY - e.y;
+        const fd = Math.hypot(fdx, fdy) || 1;
+        e.vx += ((fdx / fd) * e.speed - e.vx) * Math.min(1, dt * 6);
+        e.vy += ((fdy / fd) * e.speed - e.vy) * Math.min(1, dt * 6);
         break;
       }
     }
@@ -2368,6 +2441,9 @@ export class GameSim {
     p.hp = Math.max(0, p.hp - remaining);
     p.invulnTimer = 0.65;
     p.hitFlash = 0.22;
+    if (this.perkLevel('sharpshooter') === 0) {
+      p.spreadBloom = Math.min(0.34, p.spreadBloom + 0.06);
+    }
 
     this.currentLevelStats.damageTaken += dmg;
     this.telemetry.damageTakenByEnemy[source] = (this.telemetry.damageTakenByEnemy[source] ?? 0) + dmg;

@@ -615,9 +615,27 @@ export class CanvasScene {
       const frame = Math.floor(e.animPhase) & 1;
       const sprite =
         e.hitFlash > 0 ? this.sprites.enemyFlashes[e.type][frame]! : this.sprites.enemies[e.type][frame]!;
-      const drawScale = isBoss ? 1.15 : e.type === 'nest' ? 1.12 : 1.55;
+      const baseScale = isBoss ? 1.15 : e.type === 'nest' ? 1.12 : 1.55;
+      const drawScale = baseScale * e.scale;
       const dw = Math.round(sprite.w * drawScale);
       const dh = Math.round(sprite.h * drawScale);
+
+      // Elite variant glowing aura ring
+      if (e.variant) {
+        const vCol = e.variant === 'gold' ? '#ffe875' : e.variant === 'cobalt' ? '#38bdf8' : '#ff2a6d';
+        sCtx.strokeStyle = vCol;
+        sCtx.lineWidth = 1.5;
+        sCtx.beginPath();
+        sCtx.arc(px, py, e.radius * scale + 2, 0, Math.PI * 2);
+        sCtx.stroke();
+        eCtx.strokeStyle = vCol;
+        eCtx.lineWidth = 2;
+        eCtx.beginPath();
+        eCtx.arc(px, py, e.radius * scale + 2, 0, Math.PI * 2);
+        eCtx.stroke();
+        addLight(e.x, e.y, 95, vCol, 0.55);
+      }
+
       sCtx.drawImage(sprite.canvas, Math.round(px - dw / 2), Math.round(py - dh / 2), dw, dh);
 
       // Shield shimmer ring
@@ -905,21 +923,60 @@ export class CanvasScene {
       sCtx.restore();
     }
 
-    // 13. Aim reticle + reload progress arc
+    // 13. Aim reticle + dynamic accuracy bloom + Sharpshooter laser sight + reload arc
     if (showReticle && sim.phase === 'playing') {
+      // Sharpshooter laser sight line terminating at first hit enemy or arena edge
+      if ((p.perks.sharpshooter ?? 0) > 0) {
+        const ax = Math.cos(p.aimAngle);
+        const ay = Math.sin(p.aimAngle);
+        let bestT = 560;
+        for (const e of sim.enemies) {
+          const ex = e.x - p.x;
+          const ey = e.y - p.y;
+          const proj = ex * ax + ey * ay;
+          if (proj <= 10 || proj >= bestT) continue;
+          const perpSq = ex * ex + ey * ey - proj * proj;
+          const r = e.radius + 4;
+          if (perpSq <= r * r) bestT = proj;
+        }
+        const lx = toScreenX(p.x + ax * bestT);
+        const ly = toScreenY(p.y + ay * bestT);
+        sCtx.save();
+        sCtx.globalAlpha = 0.55;
+        sCtx.strokeStyle = '#ff2a6d';
+        sCtx.lineWidth = 1;
+        sCtx.beginPath();
+        sCtx.moveTo(ppx + ax * 10, ppy + ay * 10 - 1);
+        sCtx.lineTo(lx, ly);
+        sCtx.stroke();
+        sCtx.restore();
+
+        eCtx.save();
+        eCtx.globalAlpha = 0.6;
+        eCtx.strokeStyle = '#ff2a6d';
+        eCtx.lineWidth = 1.5;
+        eCtx.beginPath();
+        eCtx.moveTo(ppx + ax * 10, ppy + ay * 10 - 1);
+        eCtx.lineTo(lx, ly);
+        eCtx.stroke();
+        eCtx.restore();
+      }
+
       const rx = toScreenX(p.x + Math.cos(p.aimAngle) * 115);
       const ry = toScreenY(p.y + Math.sin(p.aimAngle) * 115);
+      const gap = 2 + Math.round(p.spreadBloom * 22);
+      const tick = 3;
       sCtx.strokeStyle = wDef.color;
       sCtx.lineWidth = 1;
       sCtx.beginPath();
-      sCtx.moveTo(rx - 5, ry);
-      sCtx.lineTo(rx - 2, ry);
-      sCtx.moveTo(rx + 2, ry);
-      sCtx.lineTo(rx + 5, ry);
-      sCtx.moveTo(rx, ry - 5);
-      sCtx.lineTo(rx, ry - 2);
-      sCtx.moveTo(rx, ry + 2);
-      sCtx.lineTo(rx, ry + 5);
+      sCtx.moveTo(rx - gap - tick, ry);
+      sCtx.lineTo(rx - gap, ry);
+      sCtx.moveTo(rx + gap, ry);
+      sCtx.lineTo(rx + gap + tick, ry);
+      sCtx.moveTo(rx, ry - gap - tick);
+      sCtx.lineTo(rx, ry - gap);
+      sCtx.moveTo(rx, ry + gap);
+      sCtx.lineTo(rx, ry + gap + tick);
       sCtx.stroke();
 
       if (activeSlot.reloadTimer > 0) {
@@ -927,7 +984,7 @@ export class CanvasScene {
         sCtx.strokeStyle = '#ffe875';
         sCtx.lineWidth = 1.5;
         sCtx.beginPath();
-        sCtx.arc(rx, ry, 7, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+        sCtx.arc(rx, ry, gap + 5, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
         sCtx.stroke();
       }
     }

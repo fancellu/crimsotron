@@ -15,6 +15,9 @@ export function checkInvariants(sim: GameSim): string[] {
   if (!Number.isFinite(p.hp) || !Number.isFinite(p.score) || !Number.isFinite(p.xp)) {
     errors.push(`Player has non-finite stats: hp=${p.hp} score=${p.score} xp=${p.xp}`);
   }
+  if (!Number.isFinite(p.spreadBloom) || p.spreadBloom < 0 || p.spreadBloom > 1) {
+    errors.push(`Player spreadBloom out of range: ${p.spreadBloom}`);
+  }
   if (p.x < -5 || p.x > WORLD_W + 5 || p.y < -5 || p.y > WORLD_H + 5) {
     errors.push(`Player escaped arena: (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
   }
@@ -37,6 +40,10 @@ export function checkInvariants(sim: GameSim): string[] {
   for (const e of sim.enemies) {
     if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.hp)) {
       errors.push(`Enemy ${e.id} (${e.type}) has non-finite state`);
+      break;
+    }
+    if (!Number.isFinite(e.scale) || e.scale < 0.25 || e.scale > 3) {
+      errors.push(`Enemy ${e.id} (${e.type}) invalid scale: ${e.scale}`);
       break;
     }
     if (e.x < -20 || e.x > WORLD_W + 20 || e.y < -20 || e.y > WORLD_H + 20) {
