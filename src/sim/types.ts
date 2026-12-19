@@ -163,6 +163,8 @@ export interface WeaponSlotState {
 export interface PlayerState {
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
   radius: number;
@@ -221,6 +223,8 @@ export interface EnemyState {
   type: EnemyId;
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
   radius: number;
@@ -262,6 +266,9 @@ export interface EnemyState {
   // Track D: rule-bending perk states
   plagueTimer: number;
   evilEyeFrozen: boolean;
+  dotEmitTimer: number;
+  dotAccumDmg: number;
+  queryStamp: number;
 }
 
 export interface ProjectileState {
@@ -271,6 +278,8 @@ export interface ProjectileState {
   damageType: DamageType;
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
   radius: number;
@@ -293,6 +302,7 @@ export interface ProjectileState {
   splitGen?: number;
   homing?: boolean;
   isShrink?: boolean;
+  dead: boolean;
 }
 
 export interface HazardZone {
@@ -335,6 +345,8 @@ export interface SurvivorState {
   kind: 'human' | 'llama';
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
   radius: number;
@@ -440,7 +452,7 @@ export interface RunTelemetry {
 
 export type SimEvent =
   | { type: 'fire'; x: number; y: number; angle: number; weaponId: WeaponId; damageType: DamageType }
-  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId }
+  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId; isDot?: boolean }
   | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
   | { type: 'shatter'; x: number; y: number }
   | { type: 'energizer_eat'; x: number; y: number; points: number }

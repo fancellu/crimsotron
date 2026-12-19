@@ -1,5 +1,45 @@
 import type { DamageType, SimEvent } from '../sim/types';
 
+type VoiceCategory = 'fire' | 'explosion' | 'impact' | 'ui';
+
+interface PooledVoice {
+  gain: GainNode;
+  source: AudioScheduledSourceNode | null;
+  startedAt: number;
+}
+
+type SfxKey =
+  | 'fire_bullet'
+  | 'fire_fire'
+  | 'fire_laser'
+  | 'fire_acid'
+  | 'fire_emp'
+  | 'fire_timeslow'
+  | 'fire_poison'
+  | 'fire_lightning'
+  | 'pop_default'
+  | 'pop_emp'
+  | 'pop_acid'
+  | 'explosion_fire'
+  | 'explosion_emp'
+  | 'dash'
+  | 'reload'
+  | 'crit_hit'
+  | 'weapon_drop'
+  | 'shrink_pop'
+  | 'energizer_eat'
+  | 'shatter_noise'
+  | 'llama_bleat'
+  | 'hurt_hull'
+  | 'hurt_shield';
+
+const POOL_SIZES: Record<VoiceCategory, number> = {
+  fire: 6,
+  explosion: 4,
+  impact: 5,
+  ui: 4,
+};
+
 /**
  * Per-event minimum spacing (seconds) to avoid flooding the WebAudio graph
  * during dense bursts (flamethrowers, explosions, shotgun/splitter chains).
@@ -24,9 +64,12 @@ const EVENT_COOLDOWNS: Partial<Record<SimEvent['type'], number>> = {
 
 /**
  * Pure procedural WebAudio API sound synthesizer.
- * Zero external audio files. Uses a DynamicsCompressorNode master bus,
- * separate SFX/Music gain nodes, strict voice-count capping, explicit
- * node disconnection on `ended`, and hardware-time lookahead scheduling.
+ * Zero external audio files. Features:
+ * - Pre-rendered `OfflineAudioContext` SFX buffers (1 `AudioBufferSourceNode` per shot!)
+ * - Per-category persistent `GainNode` pools with click-free oldest-voice stealing
+ * - Single-voice stepped arpeggios (2 nodes total regardless of length)
+ * - Uncapped critical cues (hurt, boss kill, victory, game over) so stingers never truncate
+ * - Safari/iOS `interrupted` resume & tab-hide suspend/resume
  */
 export class SynthAudio {
   public ctx: AudioContext | null = null;
@@ -38,14 +81,23 @@ export class SynthAudio {
   public musicVolume = 0.42;
 
   private noiseBuffer: AudioBuffer | null = null;
+  private readonly sfxBuffers = new Map<SfxKey, AudioBuffer>();
+  private readonly pools: Record<VoiceCategory, PooledVoice[]> = {
+    fire: [],
+    explosion: [],
+    impact: [],
+    ui: [],
+  };
   private lastEventTime: Partial<Record<SimEvent['type'], number>> = {};
-  private activeVoices = 0;
-  private readonly maxVoices = 20;
+  private prerenderStarted = false;
+  private suspendedByHide = false;
 
   public unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      if (this.ctx.state !== 'running') {
+        void this.ctx.resume().catch(() => {
+          // Safe no-op if browser requires a real user gesture
+        });
       }
       return;
     }
@@ -56,6 +108,12 @@ export class SynthAudio {
       if (!AudioCtx) return;
       const ctx = new AudioCtx({ latencyHint: 'interactive' });
       this.ctx = ctx;
+
+      ctx.addEventListener('statechange', () => {
+        if (ctx.state === 'running') {
+          this.suspendedByHide = false;
+        }
+      });
 
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
@@ -80,15 +138,49 @@ export class SynthAudio {
       this.sfxGain = sfx;
       this.musicGain = music;
 
-      // Compact 0.5s looping white noise buffer shared across all explosions/clicks
+      // Persistent per-category gain pools connected directly to sfxGain
+      (Object.keys(POOL_SIZES) as VoiceCategory[]).forEach((cat) => {
+        const list = this.pools[cat];
+        list.length = 0;
+        for (let i = 0; i < POOL_SIZES[cat]; i++) {
+          const g = ctx.createGain();
+          g.gain.value = 1;
+          g.connect(sfx);
+          list.push({ gain: g, source: null, startedAt: 0 });
+        }
+      });
+
+      // Compact 0.5s looping white noise buffer for fallback synthesis
       const len = Math.max(1, Math.floor(ctx.sampleRate * 0.5));
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
+
+      // Pre-render all recurring SFX buffers asynchronously
+      void this.prerenderSfxBuffers();
     } catch {
       this.ctx = null;
     }
+  }
+
+  public suspendForHide(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.suspendedByHide = true;
+    void this.ctx.suspend().catch(() => {});
+  }
+
+  public resumeFromShow(): void {
+    if (!this.ctx || !this.suspendedByHide || this.muted) return;
+    this.suspendedByHide = false;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public needsUserGesture(): boolean {
+    if (this.muted) return false;
+    return !this.ctx || this.ctx.state !== 'running';
   }
 
   public setMuted(m: boolean): void {
@@ -112,22 +204,34 @@ export class SynthAudio {
     }
   }
 
-  private reserveVoice(critical = false): boolean {
-    const cap = critical ? this.maxVoices + 4 : this.maxVoices;
-    if (this.activeVoices >= cap) return false;
-    this.activeVoices++;
-    return true;
-  }
-
-  private releaseVoice(nodes: AudioNode[]): void {
-    for (const n of nodes) {
-      try {
-        n.disconnect();
-      } catch {
-        // Already disconnected
+  private acquireSlot(
+    cat: VoiceCategory,
+    now: number
+  ): { slot: PooledVoice; startTime: number } {
+    const list = this.pools[cat];
+    let oldest = list[0]!;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!;
+      if (s.source === null) {
+        return { slot: s, startTime: now + 0.005 };
+      }
+      if (s.startedAt < oldest.startedAt) {
+        oldest = s;
       }
     }
-    this.activeVoices = Math.max(0, this.activeVoices - 1);
+    // Click-free oldest-voice stealing with 8ms fade-out
+    const g = oldest.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(Math.max(0.0001, g.value), now);
+    g.linearRampToValueAtTime(0.0001, now + 0.008);
+    if (oldest.source) {
+      try {
+        oldest.source.stop(now + 0.009);
+      } catch {
+        // Already stopped
+      }
+    }
+    return { slot: oldest, startTime: now + 0.01 };
   }
 
   private canTrigger(type: SimEvent['type'], now: number): boolean {
@@ -146,6 +250,9 @@ export class SynthAudio {
     const maxBatchVoices = 6;
 
     for (const ev of events) {
+      if (ev.type === 'hit' && !ev.isCrit) continue;
+      if (ev.type === 'beam' || ev.type === 'shockwave' || ev.type === 'perk_pick') continue;
+
       const isCritical =
         ev.type === 'player_hurt' ||
         ev.type === 'level_clear' ||
@@ -167,41 +274,41 @@ export class SynthAudio {
           break;
         case 'hit':
           if (ev.isCrit) {
-            this.playTone(980, 1480, 0.055, 'triangle', 0.14);
+            this.playBuffered('crit_hit', 'impact', 0.2, 0.96 + Math.random() * 0.08);
             triggeredThisBatch++;
           }
           break;
         case 'kill':
           if (ev.isBoss) {
-            this.playExplosion(1.6, 'fire', true);
-            this.playArpeggio([220, 277, 330, 440, 554, 659], 0.075, 'sawtooth', 0.2, true);
+            this.playExplosion(1.5, 'fire', true);
+            this.playArpeggio([220, 277, 330, 440, 554, 659], 0.075, 'sawtooth', 0.22, true);
           } else {
             this.playPop(ev.damageType);
           }
           triggeredThisBatch++;
           break;
         case 'explosion':
-          this.playExplosion(Math.min(1.4, ev.radius / 90), ev.damageType);
+          this.playExplosion(Math.min(1.4, ev.radius / 90), ev.damageType, false);
           triggeredThisBatch++;
           break;
         case 'lightning':
-          this.playLightningZap();
+          this.playBuffered('fire_lightning', 'fire', 0.24, 0.9 + Math.random() * 0.22);
           triggeredThisBatch++;
           break;
         case 'combo':
-          this.playArpeggio([523, 659, 784, 1046], 0.045, 'square', 0.18);
+          this.playArpeggio([523, 659, 784, 1046], 0.045, 'square', 0.2);
           triggeredThisBatch++;
           break;
         case 'dash':
-          this.playDash();
+          this.playBuffered('dash', 'ui', 0.24, 0.96 + Math.random() * 0.08);
           triggeredThisBatch++;
           break;
         case 'reload':
-          this.playReload();
+          this.playBuffered('reload', 'ui', 0.18, 1.0);
           triggeredThisBatch++;
           break;
         case 'weapon_drop':
-          this.playTone(210, 82, 0.12, 'triangle', 0.22);
+          this.playBuffered('weapon_drop', 'ui', 0.26, 1.0);
           triggeredThisBatch++;
           break;
         case 'weapon_swap':
@@ -210,7 +317,7 @@ export class SynthAudio {
           break;
         case 'pickup':
           if (ev.kind === 'xp') {
-            this.playTone(760, 1120, 0.05, 'sine', 0.08);
+            this.playTone('ui', 760, 1120, 0.05, 'sine', 0.08);
           } else if (ev.kind === 'weapon') {
             this.playArpeggio([440, 554, 659], 0.04, 'square', 0.15);
           } else {
@@ -220,41 +327,40 @@ export class SynthAudio {
           break;
         case 'rescue':
           if (ev.kind === 'llama') {
-            this.playLlamaBleat();
+            this.playBuffered('llama_bleat', 'ui', 0.32, 0.95 + Math.random() * 0.1);
           } else {
-            this.playArpeggio([587, 784, 1046], 0.048, 'triangle', 0.18);
+            this.playArpeggio([587, 784, 1046], 0.048, 'triangle', 0.2);
           }
           triggeredThisBatch++;
           break;
         case 'abduct_start':
-          this.playArpeggio(ev.byBrain ? [660, 494, 660] : [520, 420], 0.055, 'square', 0.13);
+          this.playArpeggio(ev.byBrain ? [660, 494, 660] : [520, 420], 0.055, 'square', 0.16);
           triggeredThisBatch++;
           break;
         case 'abduct_freed':
-          this.playArpeggio([440, 587, 880], 0.045, 'triangle', 0.16);
+          this.playArpeggio([440, 587, 880], 0.045, 'triangle', 0.18);
           triggeredThisBatch++;
           break;
         case 'abduct_lost':
         case 'convert':
-          this.playTone(620, 140, 0.24, 'sawtooth', 0.2);
+          this.playTone('ui', 620, 140, 0.24, 'sawtooth', 0.22);
           triggeredThisBatch++;
           break;
         case 'shatter':
-          this.playArpeggio([1320, 1760, 2200], 0.025, 'triangle', 0.14);
-          this.playNoise(0.09, 4200, 0.14, 'highpass');
+          this.playArpeggio([1320, 1760, 2200], 0.025, 'triangle', 0.18);
+          this.playBuffered('shatter_noise', 'impact', 0.24, 0.95 + Math.random() * 0.12);
           triggeredThisBatch++;
           break;
         case 'energizer_eat':
-          this.playTone(320, 880, 0.09, 'square', 0.18);
+          this.playBuffered('energizer_eat', 'impact', 0.24, 0.95 + Math.random() * 0.12);
           triggeredThisBatch++;
           break;
         case 'shrink_pop':
-          this.playTone(900, 2100, 0.12, 'sine', 0.16);
+          this.playBuffered('shrink_pop', 'impact', 0.22, 0.92 + Math.random() * 0.18);
           triggeredThisBatch++;
           break;
         case 'player_hurt':
-          this.playTone(ev.shielded ? 480 : 190, ev.shielded ? 220 : 65, 0.2, 'sawtooth', 0.28, 0.005, true);
-          this.playNoise(0.11, ev.shielded ? 1800 : 600, 0.2, 'lowpass', true);
+          this.playBuffered(ev.shielded ? 'hurt_shield' : 'hurt_hull', 'impact', 0.38, 1.0, true);
           break;
         case 'level_up':
           this.playArpeggio([392, 494, 587, 784, 988], 0.06, 'square', 0.2, true);
@@ -283,64 +389,192 @@ export class SynthAudio {
     }
   }
 
+  private playBuffered(
+    key: SfxKey,
+    cat: VoiceCategory,
+    volume: number,
+    playbackRate = 1.0,
+    critical = false
+  ): void {
+    const ctx = this.ctx;
+    const out = this.sfxGain;
+    if (!ctx || !out) return;
+
+    const buf = this.sfxBuffers.get(key);
+    if (!buf) {
+      // Fallback noise+tone synth during the brief initial bake window
+      if (key.startsWith('explosion') || key === 'fire_fire' || key === 'shatter_noise') {
+        this.playNoiseFallback(cat, key === 'shatter_noise' ? 0.09 : 0.26, key === 'shatter_noise' ? 3800 : 650, volume, critical);
+      } else {
+        const startHz = key.includes('laser') ? 1200 : key.startsWith('hurt') ? 190 : 320;
+        this.playTone(cat, startHz, 85, 0.09, key.includes('laser') ? 'sawtooth' : 'square', volume, critical);
+      }
+      return;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = playbackRate;
+
+    if (critical) {
+      const g = ctx.createGain();
+      g.gain.value = volume;
+      src.connect(g);
+      g.connect(out);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {}
+      };
+      src.start(ctx.currentTime + 0.005);
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const { slot, startTime } = this.acquireSlot(cat, now);
+    slot.source = src;
+    slot.startedAt = startTime;
+    if (startTime <= now + 0.006) {
+      slot.gain.gain.cancelScheduledValues(now);
+    } else {
+      slot.gain.gain.cancelScheduledValues(startTime);
+    }
+    slot.gain.gain.setValueAtTime(volume, startTime);
+    src.connect(slot.gain);
+    src.onended = () => {
+      try {
+        src.disconnect();
+      } catch {}
+      if (slot.source === src) slot.source = null;
+    };
+    src.start(startTime);
+  }
+
+  private playNoiseFallback(
+    cat: VoiceCategory,
+    duration: number,
+    filterFreq: number,
+    volume: number,
+    critical = false
+  ): void {
+    const ctx = this.ctx;
+    const out = this.sfxGain;
+    if (!ctx || !out || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const start = now + 0.005;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(filterFreq, start);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(80, filterFreq * 0.25), start + duration);
+
+    if (critical) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(volume, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(out);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          filt.disconnect();
+          g.disconnect();
+        } catch {}
+      };
+      src.start(start);
+      src.stop(start + duration + 0.02);
+      return;
+    }
+
+    const { slot, startTime } = this.acquireSlot(cat, now);
+    slot.source = src;
+    slot.startedAt = startTime;
+    if (startTime <= now + 0.006) slot.gain.gain.cancelScheduledValues(now);
+    else slot.gain.gain.cancelScheduledValues(startTime);
+    slot.gain.gain.setValueAtTime(volume, startTime);
+    slot.gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+    src.connect(filt);
+    filt.connect(slot.gain);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        filt.disconnect();
+      } catch {}
+      if (slot.source === src) slot.source = null;
+    };
+    src.start(startTime);
+    src.stop(startTime + duration + 0.02);
+  }
+
   private playTone(
+    cat: VoiceCategory,
     freqStart: number,
     freqEnd: number,
     duration: number,
     type: OscillatorType,
     volume: number,
-    delaySec = 0.005,
     critical = false
   ): void {
-    if (!this.ctx || !this.sfxGain) return;
-    if (!this.reserveVoice(critical)) return;
-
     const ctx = this.ctx;
-    const start = ctx.currentTime + delaySec;
+    const out = this.sfxGain;
+    if (!ctx || !out) return;
+
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(30, freqStart), start);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), start + duration);
-    gain.gain.setValueAtTime(volume, start);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.onended = () => this.releaseVoice([osc, gain]);
-    osc.start(start);
-    osc.stop(start + duration + 0.015);
+
+    if (critical) {
+      const start = ctx.currentTime + 0.005;
+      const g = ctx.createGain();
+      osc.frequency.setValueAtTime(Math.max(30, freqStart), start);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), start + duration);
+      g.gain.setValueAtTime(volume, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(g);
+      g.connect(out);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch {}
+      };
+      osc.start(start);
+      osc.stop(start + duration + 0.015);
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const { slot, startTime } = this.acquireSlot(cat, now);
+    slot.source = osc;
+    slot.startedAt = startTime;
+    osc.frequency.setValueAtTime(Math.max(30, freqStart), startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), startTime + duration);
+    if (startTime <= now + 0.006) {
+      slot.gain.gain.cancelScheduledValues(now);
+    } else {
+      slot.gain.gain.cancelScheduledValues(startTime);
+    }
+    slot.gain.gain.setValueAtTime(volume, startTime);
+    slot.gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+    osc.connect(slot.gain);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+      } catch {}
+      if (slot.source === osc) slot.source = null;
+    };
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.015);
   }
 
-  private playNoise(
-    duration: number,
-    filterFreq: number,
-    volume: number,
-    type: BiquadFilterType = 'lowpass',
-    critical = false
-  ): void {
-    if (!this.noiseBuffer || !this.ctx || !this.sfxGain) return;
-    if (!this.reserveVoice(critical)) return;
-
-    const ctx = this.ctx;
-    const start = ctx.currentTime + 0.005;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    src.loop = true;
-    const filt = ctx.createBiquadFilter();
-    filt.type = type;
-    filt.frequency.setValueAtTime(filterFreq, start);
-    filt.frequency.exponentialRampToValueAtTime(Math.max(60, filterFreq * 0.25), start + duration);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, start);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-    src.connect(filt);
-    filt.connect(gain);
-    gain.connect(this.sfxGain);
-    src.onended = () => this.releaseVoice([src, filt, gain]);
-    src.start(start);
-    src.stop(start + duration + 0.02);
-  }
-
+  /**
+   * Single-voice stepped arpeggio (1 OscillatorNode + 1 GainNode regardless of length).
+   * Critical stingers bypass category pools completely so they are never cut short.
+   */
   private playArpeggio(
     notes: number[],
     stepSec: number,
@@ -348,136 +582,291 @@ export class SynthAudio {
     volume: number,
     critical = false
   ): void {
-    if (!this.ctx || !this.sfxGain) return;
     const ctx = this.ctx;
-    const baseStart = ctx.currentTime + 0.005;
-    for (let i = 0; i < notes.length; i++) {
-      if (!this.reserveVoice(critical)) break;
-      const hz = notes[i]!;
-      const t = baseStart + i * stepSec;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(hz, t);
-      gain.gain.setValueAtTime(volume, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + stepSec * 1.6);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.onended = () => this.releaseVoice([osc, gain]);
-      osc.start(t);
-      osc.stop(t + stepSec * 1.7);
+    const out = this.sfxGain;
+    if (!ctx || !out || notes.length === 0) return;
+
+    const osc = ctx.createOscillator();
+    osc.type = type;
+
+    if (critical) {
+      const baseStart = ctx.currentTime + 0.005;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, baseStart);
+      for (let i = 0; i < notes.length; i++) {
+        const t = baseStart + i * stepSec;
+        const isLast = i === notes.length - 1;
+        const decayEnd = t + stepSec * (isLast ? 1.45 : 0.9);
+        osc.frequency.setValueAtTime(notes[i]!, t);
+        g.gain.setValueAtTime(volume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+      }
+      osc.connect(g);
+      g.connect(out);
+      const end = baseStart + notes.length * stepSec + stepSec * 0.6;
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch {}
+      };
+      osc.start(baseStart);
+      osc.stop(end);
+      return;
     }
+
+    const now = ctx.currentTime;
+    const { slot, startTime } = this.acquireSlot('ui', now);
+    slot.source = osc;
+    slot.startedAt = startTime;
+    const gg = slot.gain.gain;
+    if (startTime <= now + 0.006) {
+      gg.cancelScheduledValues(now);
+    } else {
+      gg.cancelScheduledValues(startTime);
+    }
+    gg.setValueAtTime(0.0001, startTime);
+    for (let i = 0; i < notes.length; i++) {
+      const t = startTime + i * stepSec;
+      const isLast = i === notes.length - 1;
+      const decayEnd = t + stepSec * (isLast ? 1.45 : 0.9);
+      osc.frequency.setValueAtTime(notes[i]!, t);
+      gg.setValueAtTime(volume, t);
+      gg.exponentialRampToValueAtTime(0.001, decayEnd);
+    }
+    osc.connect(slot.gain);
+    const end = startTime + notes.length * stepSec + stepSec * 0.6;
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+      } catch {}
+      if (slot.source === osc) slot.source = null;
+    };
+    osc.start(startTime);
+    osc.stop(end);
   }
 
   private playFire(damageType: DamageType): void {
     const jitter = 0.94 + Math.random() * 0.12;
-    switch (damageType) {
-      case 'bullet':
-        this.playTone(260 * jitter, 75, 0.075, 'square', 0.14);
-        this.playNoise(0.045, 2200, 0.1, 'bandpass');
-        break;
-      case 'fire':
-        this.playNoise(0.11, 950 * jitter, 0.14, 'bandpass');
-        break;
-      case 'laser':
-        this.playTone(1350 * jitter, 240, 0.11, 'sawtooth', 0.13);
-        break;
-      case 'acid':
-        this.playTone(440 * jitter, 180, 0.09, 'triangle', 0.14);
-        this.playNoise(0.06, 1400, 0.08, 'highpass');
-        break;
-      case 'emp':
-        this.playTone(620 * jitter, 90, 0.22, 'sawtooth', 0.18);
-        this.playTone(1240 * jitter, 310, 0.18, 'sine', 0.12);
-        break;
-      case 'timeslow':
-        this.playTone(540 * jitter, 190, 0.16, 'sine', 0.15);
-        this.playTone(810 * jitter, 270, 0.16, 'triangle', 0.08);
-        break;
-      case 'poison':
-        this.playTone(580 * jitter, 260, 0.065, 'square', 0.1);
-        break;
-      case 'lightning':
-        this.playLightningZap();
-        break;
-    }
-  }
-
-  private playLightningZap(): void {
-    this.playTone(1650 + Math.random() * 400, 260, 0.075, 'sawtooth', 0.12);
-    this.playNoise(0.06, 3600, 0.12, 'highpass');
+    const key: SfxKey =
+      damageType === 'bullet'
+        ? 'fire_bullet'
+        : damageType === 'fire'
+          ? 'fire_fire'
+          : damageType === 'laser'
+            ? 'fire_laser'
+            : damageType === 'acid'
+              ? 'fire_acid'
+              : damageType === 'emp'
+                ? 'fire_emp'
+                : damageType === 'timeslow'
+                  ? 'fire_timeslow'
+                  : damageType === 'poison'
+                    ? 'fire_poison'
+                    : 'fire_lightning';
+    const vol =
+      damageType === 'emp'
+        ? 0.3
+        : damageType === 'poison'
+          ? 0.18
+          : damageType === 'laser' || damageType === 'acid'
+            ? 0.22
+            : 0.24;
+    this.playBuffered(key, 'fire', vol, jitter);
   }
 
   private playPop(damageType: DamageType): void {
-    const pitch = damageType === 'emp' ? 420 : damageType === 'acid' ? 300 : 190;
-    this.playTone(pitch * (0.9 + Math.random() * 0.2), 55, 0.09, 'triangle', 0.16);
-    this.playNoise(0.06, 900, 0.09);
+    const key: SfxKey =
+      damageType === 'emp' ? 'pop_emp' : damageType === 'acid' ? 'pop_acid' : 'pop_default';
+    this.playBuffered(key, 'impact', 0.26, 0.9 + Math.random() * 0.2);
   }
 
   private playExplosion(scale: number, damageType: DamageType, critical = false): void {
-    const dur = 0.24 + scale * 0.22;
-    this.playNoise(dur, damageType === 'emp' ? 2400 : 520, Math.min(0.32, 0.18 * scale), 'lowpass', critical);
-    this.playTone(
-      damageType === 'emp' ? 320 : 130,
-      32,
-      dur * 0.9,
-      'sawtooth',
-      Math.min(0.26, 0.16 * scale),
-      0.005,
-      critical
-    );
+    const key: SfxKey = damageType === 'emp' ? 'explosion_emp' : 'explosion_fire';
+    const rate = Math.max(0.65, Math.min(1.25, 1.15 - scale * 0.22));
+    this.playBuffered(key, 'explosion', Math.min(0.55, 0.34 * scale), rate, critical);
   }
 
-  private playDash(): void {
-    this.playNoise(0.14, 1600, 0.16, 'bandpass');
-    this.playTone(220, 620, 0.1, 'sine', 0.1);
-  }
+  private async prerenderSfxBuffers(): Promise<void> {
+    if (this.prerenderStarted) return;
+    this.prerenderStarted = true;
+    const OfflineCtx =
+      window.OfflineAudioContext ||
+      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    if (!OfflineCtx) return;
 
-  private playReload(): void {
-    // Hardware-clock scheduled double click (no setTimeout drift/stutter)
-    this.playTone(520, 310, 0.04, 'square', 0.1, 0.005);
-    this.playTone(740, 1020, 0.045, 'square', 0.1, 0.095);
-  }
+    const sr = this.ctx?.sampleRate ?? 44100;
+    const bake = async (
+      key: SfxKey,
+      duration: number,
+      build: (ctx: OfflineAudioContext, noiseBuf: AudioBuffer) => void
+    ): Promise<void> => {
+      try {
+        const off = new OfflineCtx(1, Math.max(128, Math.ceil(sr * duration)), sr);
+        const nb = off.createBuffer(1, Math.max(128, Math.ceil(sr * duration)), sr);
+        const nd = nb.getChannelData(0);
+        for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+        build(off, nb);
+        const rendered = await off.startRendering();
+        // Peak-normalize every baked buffer to ~0.92 so playback volume isn't double-attenuated
+        const ch = rendered.getChannelData(0);
+        let peak = 0;
+        for (let i = 0; i < ch.length; i++) {
+          const a = Math.abs(ch[i]!);
+          if (a > peak) peak = a;
+        }
+        if (peak > 0.001) {
+          const gainScale = 0.92 / peak;
+          for (let i = 0; i < ch.length; i++) {
+            ch[i] = Math.max(-1, Math.min(1, ch[i]! * gainScale));
+          }
+        }
+        this.sfxBuffers.set(key, rendered);
+      } catch (err) {
+        console.warn(`Offline SFX bake failed for ${key}:`, err);
+      }
+    };
 
-  /** Cheeky Llamatron-inspired retro synth llama bleat! */
-  private playLlamaBleat(): void {
-    if (!this.ctx || !this.sfxGain) return;
-    if (!this.reserveVoice(false)) return;
+    const addTone = (
+      ctx: OfflineAudioContext,
+      f0: number,
+      f1: number,
+      dur: number,
+      type: OscillatorType,
+      vol: number,
+      start = 0
+    ): void => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(Math.max(30, f0), start);
+      o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), start + dur);
+      g.gain.setValueAtTime(vol, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(start);
+      o.stop(start + dur);
+    };
 
-    const ctx = this.ctx;
-    const start = ctx.currentTime + 0.005;
-    const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    const gain = ctx.createGain();
+    const addNoise = (
+      ctx: OfflineAudioContext,
+      nb: AudioBuffer,
+      dur: number,
+      freq: number,
+      vol: number,
+      type: BiquadFilterType = 'lowpass'
+    ): void => {
+      const s = ctx.createBufferSource();
+      s.buffer = nb;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(freq, 0);
+      f.frequency.exponentialRampToValueAtTime(Math.max(60, freq * 0.25), dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(vol, 0);
+      g.gain.exponentialRampToValueAtTime(0.001, dur);
+      s.connect(f);
+      f.connect(g);
+      g.connect(ctx.destination);
+      s.start(0);
+      s.stop(dur);
+    };
 
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(520, start);
-    osc.frequency.linearRampToValueAtTime(640, start + 0.08);
-    osc.frequency.linearRampToValueAtTime(440, start + 0.26);
+    // Render sequentially — Chrome limits concurrent OfflineAudioContexts
+    await bake('fire_bullet', 0.09, (c, nb) => {
+      addTone(c, 260, 75, 0.075, 'square', 0.72);
+      addNoise(c, nb, 0.045, 2200, 0.55, 'bandpass');
+    });
+    await bake('fire_fire', 0.12, (c, nb) => addNoise(c, nb, 0.11, 950, 0.8, 'bandpass'));
+    await bake('fire_laser', 0.12, (c) => addTone(c, 1350, 240, 0.11, 'sawtooth', 0.75));
+    await bake('fire_acid', 0.1, (c, nb) => {
+      addTone(c, 440, 180, 0.09, 'triangle', 0.72);
+      addNoise(c, nb, 0.06, 1400, 0.42, 'highpass');
+    });
+    await bake('fire_emp', 0.23, (c) => {
+      addTone(c, 620, 90, 0.22, 'sawtooth', 0.7);
+      addTone(c, 1240, 310, 0.18, 'sine', 0.45);
+    });
+    await bake('fire_timeslow', 0.17, (c) => {
+      addTone(c, 540, 190, 0.16, 'sine', 0.72);
+      addTone(c, 810, 270, 0.16, 'triangle', 0.35);
+    });
+    await bake('fire_poison', 0.075, (c) => addTone(c, 580, 260, 0.065, 'square', 0.7));
+    await bake('fire_lightning', 0.085, (c, nb) => {
+      addTone(c, 1750, 260, 0.075, 'sawtooth', 0.65);
+      addNoise(c, nb, 0.06, 3600, 0.6, 'highpass');
+    });
+    await bake('pop_default', 0.1, (c, nb) => {
+      addTone(c, 190, 55, 0.09, 'triangle', 0.75);
+      addNoise(c, nb, 0.06, 900, 0.45);
+    });
+    await bake('pop_emp', 0.1, (c, nb) => {
+      addTone(c, 420, 55, 0.09, 'triangle', 0.75);
+      addNoise(c, nb, 0.06, 1400, 0.45);
+    });
+    await bake('pop_acid', 0.1, (c, nb) => {
+      addTone(c, 300, 55, 0.09, 'triangle', 0.75);
+      addNoise(c, nb, 0.06, 1100, 0.45);
+    });
+    await bake('explosion_fire', 0.45, (c, nb) => {
+      addNoise(c, nb, 0.42, 520, 0.85);
+      addTone(c, 130, 32, 0.36, 'sawtooth', 0.75);
+    });
+    await bake('explosion_emp', 0.45, (c, nb) => {
+      addNoise(c, nb, 0.4, 2400, 0.75);
+      addTone(c, 320, 38, 0.34, 'sawtooth', 0.7);
+    });
+    await bake('dash', 0.15, (c, nb) => {
+      addNoise(c, nb, 0.14, 1600, 0.78, 'bandpass');
+      addTone(c, 220, 620, 0.1, 'sine', 0.48);
+    });
+    await bake('reload', 0.16, (c) => {
+      addTone(c, 520, 310, 0.04, 'square', 0.75, 0);
+      addTone(c, 740, 1020, 0.045, 'square', 0.75, 0.095);
+    });
+    await bake('crit_hit', 0.065, (c) => addTone(c, 980, 1480, 0.055, 'triangle', 0.9));
+    await bake('weapon_drop', 0.13, (c) => addTone(c, 210, 82, 0.12, 'triangle', 0.9));
+    await bake('shrink_pop', 0.13, (c) => addTone(c, 900, 2100, 0.12, 'sine', 0.85));
+    await bake('energizer_eat', 0.1, (c) => addTone(c, 320, 880, 0.09, 'square', 0.85));
+    await bake('shatter_noise', 0.1, (c, nb) => addNoise(c, nb, 0.09, 4200, 0.85, 'highpass'));
+    await bake('hurt_hull', 0.21, (c, nb) => {
+      addTone(c, 190, 65, 0.2, 'sawtooth', 0.85);
+      addNoise(c, nb, 0.11, 600, 0.65);
+    });
+    await bake('hurt_shield', 0.21, (c, nb) => {
+      addTone(c, 480, 220, 0.2, 'sawtooth', 0.85);
+      addNoise(c, nb, 0.11, 1800, 0.65);
+    });
+    await bake('llama_bleat', 0.31, (c) => {
+      const osc = c.createOscillator();
+      const lfo = c.createOscillator();
+      const lfoGain = c.createGain();
+      const filt = c.createBiquadFilter();
+      const g = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520, 0);
+      osc.frequency.linearRampToValueAtTime(640, 0.08);
+      osc.frequency.linearRampToValueAtTime(440, 0.26);
+      lfo.frequency.value = 34;
+      lfoGain.gain.value = 55;
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      filt.type = 'bandpass';
+      filt.frequency.value = 1100;
+      filt.Q.value = 2.6;
+      g.gain.setValueAtTime(0.001, 0);
+      g.gain.linearRampToValueAtTime(0.85, 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, 0.28);
+      osc.connect(filt);
+      filt.connect(g);
+      g.connect(c.destination);
+      osc.start(0);
+      lfo.start(0);
+      osc.stop(0.3);
+      lfo.stop(0.3);
+    });
 
-    lfo.frequency.value = 34;
-    lfoGain.gain.value = 55;
-    lfo.connect(lfoGain);
-    lfoGain.connect(osc.frequency);
-
-    const filt = ctx.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.value = 1100;
-    filt.Q.value = 2.6;
-
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.linearRampToValueAtTime(0.22, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-
-    osc.connect(filt);
-    filt.connect(gain);
-    gain.connect(this.sfxGain);
-
-    osc.onended = () => this.releaseVoice([osc, lfo, lfoGain, filt, gain]);
-    osc.start(start);
-    lfo.start(start);
-    osc.stop(start + 0.3);
-    lfo.stop(start + 0.3);
+    void this.noiseBuffer;
   }
 }

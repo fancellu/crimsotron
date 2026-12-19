@@ -219,6 +219,8 @@ describe('GameSim core mechanics', () => {
         kind: 'human',
         x: 640,
         y: 300,
+        prevX: 640,
+        prevY: 300,
         vx: 0,
         vy: 0,
         radius: 11,
@@ -548,6 +550,8 @@ describe('GameSim core mechanics', () => {
         damageType: 'bullet',
         x: 640,
         y: 420,
+        prevX: 640,
+        prevY: 420,
         vx: 500,
         vy: 0,
         radius: 4,
@@ -560,6 +564,7 @@ describe('GameSim core mechanics', () => {
         hitIds: [],
         color: '#ffe875',
         size: 4,
+        dead: false,
       },
     ];
 
@@ -570,5 +575,98 @@ describe('GameSim core mechanics', () => {
     // Advance past projectile lifetime — projectile should expire cleanly
     for (let i = 0; i < 20; i++) sim.step(FIXED_DT, emptyInput());
     expect(sim.projectiles.length).toBe(0);
+  });
+
+  it('Pass 3: EMP shockwave marks enemy shots dead without skipping remaining projectiles and snapshots prevX/prevY', () => {
+    const sim = new GameSim({ seed: 902, mode: 'campaign' });
+    sim.spawns = [];
+    sim.enemies = [];
+    const target = sim.spawnEnemy('grunt', 'any', 640, 420);
+    target.hp = 500;
+    const startPlayerX = sim.player.x;
+
+    // Enemy shot right at EMP blast center + player EMP orb hitting target + unrelated player bullet
+    sim.projectiles = [
+      {
+        id: 1,
+        owner: 'enemy',
+        damageType: 'acid',
+        x: 645,
+        y: 420,
+        prevX: 645,
+        prevY: 420,
+        vx: 0,
+        vy: 100,
+        radius: 5,
+        damage: 10,
+        life: 2,
+        maxLife: 2,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#a3e635',
+        size: 5,
+        dead: false,
+      },
+      {
+        id: 2,
+        owner: 'player',
+        weaponId: 'emp_disruptor',
+        damageType: 'emp',
+        x: 640,
+        y: 420,
+        prevX: 640,
+        prevY: 420,
+        vx: 100,
+        vy: 0,
+        radius: 8,
+        damage: 30,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#22f3ff',
+        size: 8,
+        explodeRadius: 120,
+        empPulse: true,
+        dead: false,
+      },
+      {
+        id: 3,
+        owner: 'player',
+        weaponId: 'pulse_pistol',
+        damageType: 'bullet',
+        x: 300,
+        y: 300,
+        prevX: 300,
+        prevY: 300,
+        vx: 600,
+        vy: 0,
+        radius: 4,
+        damage: 20,
+        life: 1,
+        maxLife: 1,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#ffe875',
+        size: 4,
+        dead: false,
+      },
+    ];
+
+    sim.step(FIXED_DT, { ...emptyInput(), moveX: 1 });
+    // Enemy bullet & EMP orb removed cleanly; unrelated bullet still stepped!
+    expect(sim.projectiles.length).toBe(1);
+    expect(sim.projectiles[0]!.id).toBe(3);
+    expect(sim.projectiles[0]!.prevX).toBe(300);
+    expect(sim.projectiles[0]!.x).toBeGreaterThan(305);
+    // Player prevX/prevY snapshot captured before movement
+    expect(sim.player.prevX).toBe(startPlayerX);
+    expect(sim.player.x).toBeGreaterThan(startPlayerX);
   });
 });

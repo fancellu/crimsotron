@@ -93,28 +93,52 @@ export interface MenuNavigatorCallbacks {
 
 /**
  * DOM adapter that wires MenuNavModel to every visible `.overlay` dialog.
- * Adds unmistakable `.menu-focus` styling and supports hover sync + range sliders.
+ * Caches queried items per overlay/contentVersion and uses pure class-based
+ * visibility (never `offsetParent`), avoiding per-frame forced layout passes.
  */
 export class MenuNavigator {
   public readonly model = new MenuNavModel();
   private lastFocusedEl: HTMLElement | null = null;
   private boundHoverEls = new WeakSet<HTMLElement>();
-  private lastSignature = '';
+  private cachedOverlayId: string | null = null;
+  private cachedVersion = -1;
+  private cachedEls: HTMLElement[] = [];
+  private cachedItems: MenuNavItem[] = [];
 
   constructor(private readonly cb: MenuNavigatorCallbacks) {}
 
-  private getItems(overlay: HTMLElement): HTMLElement[] {
+  private queryItems(overlay: HTMLElement): void {
     const raw = overlay.querySelectorAll<HTMLElement>('button, input[type="range"]');
-    const out: HTMLElement[] = [];
-    raw.forEach((el) => {
-      if (el.classList.contains('hidden')) return;
-      if ((el as HTMLButtonElement).disabled) return;
-      // Check hidden ancestors inside the overlay
-      if (el.closest('.hidden') && el.closest('.hidden') !== overlay) return;
-      if (el.offsetParent === null) return;
-      out.push(el);
-    });
-    return out;
+    const els: HTMLElement[] = [];
+    const items: MenuNavItem[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i]!;
+      if (el.classList.contains('hidden')) continue;
+      if ((el as HTMLButtonElement).disabled) continue;
+      // Pure class-based visibility check (zero forced layout!)
+      const hiddenAncestor = el.closest('.hidden');
+      if (hiddenAncestor && hiddenAncestor !== overlay) continue;
+      els.push(el);
+      items.push({
+        id: el.id || String(els.length - 1),
+        kind: el.tagName === 'INPUT' ? 'range' : 'button',
+      });
+
+      if (!this.boundHoverEls.has(el)) {
+        this.boundHoverEls.add(el);
+        el.addEventListener('pointerenter', () => {
+          if (this.model.overlayId === overlay.id) {
+            const realIdx = this.cachedEls.indexOf(el);
+            if (realIdx >= 0) {
+              this.model.setFocusIndex(realIdx, this.cachedEls.length);
+              this.applyVisualFocus(this.cachedEls[realIdx]!);
+            }
+          }
+        });
+      }
+    }
+    this.cachedEls = els;
+    this.cachedItems = items;
   }
 
   public clearFocus(): void {
@@ -124,53 +148,38 @@ export class MenuNavigator {
       this.lastFocusedEl = null;
     }
     this.model.syncOverlay(null, 0);
-    this.lastSignature = '';
+    this.cachedOverlayId = null;
+    this.cachedVersion = -1;
+    this.cachedEls = [];
+    this.cachedItems = [];
   }
 
-  public update(activeOverlay: HTMLElement | null, input: MenuInputFrame): void {
+  public update(activeOverlay: HTMLElement | null, input: MenuInputFrame, contentVersion = 0): void {
     if (!activeOverlay || activeOverlay.classList.contains('hidden')) {
       this.clearFocus();
       return;
     }
 
-    const els = this.getItems(activeOverlay);
-    const sig = `${activeOverlay.id}:${els.map((e) => e.id || e.dataset.perkIdx || e.textContent?.slice(0, 8) || '').join('|')}`;
-    const wasNewOverlay = activeOverlay.id !== this.model.overlayId || sig !== this.lastSignature;
-    this.model.syncOverlay(activeOverlay.id, els.length);
-    if (wasNewOverlay) {
-      this.model.setFocusIndex(0, els.length);
-      this.lastSignature = sig;
+    const overlayChanged = activeOverlay.id !== this.cachedOverlayId;
+    const versionChanged = contentVersion !== this.cachedVersion;
+    if (overlayChanged || versionChanged || this.cachedEls.length === 0) {
+      this.cachedOverlayId = activeOverlay.id;
+      this.cachedVersion = contentVersion;
+      this.queryItems(activeOverlay);
+      this.model.syncOverlay(activeOverlay.id, this.cachedEls.length);
+      if (overlayChanged) {
+        this.model.setFocusIndex(0, this.cachedEls.length);
+      }
     }
 
-    // Bind pointer hover so mouse & controller focus stay in harmony
-    els.forEach((el) => {
-      if (this.boundHoverEls.has(el)) return;
-      this.boundHoverEls.add(el);
-      el.addEventListener('pointerenter', () => {
-        if (this.model.overlayId === activeOverlay.id) {
-          const currentEls = this.getItems(activeOverlay);
-          const realIdx = currentEls.indexOf(el);
-          if (realIdx >= 0) {
-            this.model.setFocusIndex(realIdx, currentEls.length);
-            this.applyVisualFocus(currentEls[realIdx]!);
-          }
-        }
-      });
-    });
-
-    const items: MenuNavItem[] = els.map((el, idx) => ({
-      id: el.id || String(idx),
-      kind: el.tagName === 'INPUT' ? 'range' : 'button',
-    }));
-
-    const action = this.model.step(items, input);
+    const action = this.model.step(this.cachedItems, input);
 
     if (action.type === 'cancel') {
       this.cb.onCancel();
       return;
     }
 
-    const focused = els[this.model.selectedIndex] ?? null;
+    const focused = this.cachedEls[this.model.selectedIndex] ?? null;
     if (focused) {
       this.applyVisualFocus(focused);
     }

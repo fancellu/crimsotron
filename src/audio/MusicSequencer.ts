@@ -11,44 +11,114 @@ function midiToHz(m: number): number {
 }
 
 /**
- * Adaptive WebAudio hardware-clock lookahead step sequencer.
- * Shifts tempo and arrangement for boss fights, smoothly slows during Time-Slow,
- * caps active voices, and explicitly disconnects every finished node.
+ * Adaptive WebAudio hardware-clock step sequencer driven by a 25ms timer
+ * (decoupled from rAF so frame stalls never starve the beat).
+ * Routes each active session through a dedicated GainNode so pausing/stopping
+ * immediately fades out pre-scheduled notes with zero tail bleed.
  */
 export class MusicSequencer {
   private stepIndex = 0;
   private nextNoteTime = 0;
   private active = false;
+  private timerId: ReturnType<typeof setInterval> | null = null;
+  private sessionGain: GainNode | null = null;
   private activeMusicVoices = 0;
-  private readonly maxMusicVoices = 14;
+  private readonly maxMusicVoices = 16;
+
+  private levelNumber = 1;
+  private isBoss = false;
+  private timeSlowFactor = 0;
 
   constructor(private readonly audio: SynthAudio) {}
 
-  public setPlaying(playing: boolean): void {
-    this.active = playing;
-    if (playing) {
-      // Snap cleanly on resume so there is never a catch-up burst after pause/tab switch
-      this.nextNoteTime = 0;
-    }
+  public setState(levelNumber: number, isBoss: boolean, timeSlowFactor: number): void {
+    this.levelNumber = levelNumber;
+    this.isBoss = isBoss;
+    this.timeSlowFactor = timeSlowFactor;
   }
 
+  public setPlaying(playing: boolean): void {
+    if (playing) {
+      if (this.active && this.timerId !== null) return;
+      this.active = true;
+      this.nextNoteTime = 0;
+      this.timerId = setInterval(() => this.tick(), 25);
+      this.tick();
+      return;
+    }
+
+    this.active = false;
+    if (this.timerId !== null) {
+      clearInterval(this.timerId);
+      this.timerId = null;
+    }
+    this.fadeOutSession();
+  }
+
+  /** Backward-compatible helper that updates state and ticks once. */
   public update(_dt: number, levelNumber: number, isBoss: boolean, timeSlowFactor: number): void {
+    this.setState(levelNumber, isBoss, timeSlowFactor);
+    this.tick();
+  }
+
+  private ensureSessionGain(): GainNode | null {
+    const ctx = this.audio.ctx;
+    const musicBus = this.audio.musicGain;
+    if (!ctx || !musicBus || ctx.state !== 'running') return null;
+    if (!this.sessionGain) {
+      const g = ctx.createGain();
+      const now = ctx.currentTime;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(1.0, now + 0.015);
+      g.connect(musicBus);
+      this.sessionGain = g;
+    }
+    return this.sessionGain;
+  }
+
+  private fadeOutSession(): void {
+    const oldGain = this.sessionGain;
+    this.sessionGain = null;
+    const ctx = this.audio.ctx;
+    if (!oldGain || !ctx) return;
+
+    const now = ctx.currentTime;
+    try {
+      oldGain.gain.cancelScheduledValues(now);
+      oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+      oldGain.gain.linearRampToValueAtTime(0.0001, now + 0.025);
+    } catch {
+      // Safe no-op
+    }
+    setTimeout(() => {
+      try {
+        oldGain.disconnect();
+      } catch {
+        // Already disconnected
+      }
+    }, 55);
+  }
+
+  private tick(): void {
     if (!this.active || !this.audio.ctx || !this.audio.musicGain || this.audio.muted) return;
     if (this.audio.ctx.state !== 'running') return;
 
+    const out = this.ensureSessionGain();
+    if (!out) return;
+
     const now = this.audio.ctx.currentTime;
-    const baseBpm = isBoss ? 142 : Math.min(138, 118 + levelNumber * 1.8);
-    const tempoScale = 1 - timeSlowFactor * 0.42;
+    const baseBpm = this.isBoss ? 142 : Math.min(138, 118 + this.levelNumber * 1.8);
+    const tempoScale = 1 - this.timeSlowFactor * 0.42;
     const stepDuration = 60 / (baseBpm * tempoScale) / 4; // 16th notes
 
-    // Prevent catch-up spirals if the tab lagged or paused
-    if (this.nextNoteTime <= 0 || this.nextNoteTime < now - 0.12) {
+    // Prevent catch-up spirals after pauses or long background stalls
+    if (this.nextNoteTime <= 0 || this.nextNoteTime < now - 0.15) {
       this.nextNoteTime = now + 0.05;
     }
 
-    const lookahead = 0.11;
-    for (let steps = 0; steps < 2 && this.nextNoteTime < now + lookahead; steps++) {
-      this.triggerStep(this.stepIndex, this.nextNoteTime, isBoss, timeSlowFactor);
+    const lookahead = 0.2;
+    for (let steps = 0; steps < 8 && this.nextNoteTime < now + lookahead; steps++) {
+      this.triggerStep(this.stepIndex, this.nextNoteTime, out);
       this.nextNoteTime += stepDuration;
       this.stepIndex = (this.stepIndex + 1) % 16;
     }
@@ -71,9 +141,10 @@ export class MusicSequencer {
     this.activeMusicVoices = Math.max(0, this.activeMusicVoices - 1);
   }
 
-  private triggerStep(step: number, time: number, isBoss: boolean, timeSlowFactor: number): void {
+  private triggerStep(step: number, time: number, out: GainNode): void {
     const ctx = this.audio.ctx!;
-    const out = this.audio.musicGain!;
+    const isBoss = this.isBoss;
+    const timeSlowFactor = this.timeSlowFactor;
 
     // 1. Kick drum (4-on-the-floor)
     if (step % 4 === 0 && this.reserveVoice()) {

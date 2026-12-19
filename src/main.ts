@@ -122,7 +122,10 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
     setTimeout(() => {
       if (screen === 'playing' && sim.phase === 'playing') {
         sim.grantXp(sim.player.nextXp);
-        if (sim.openPerkMenu()) screen = 'perk';
+        if (sim.openPerkMenu()) {
+          screen = 'perk';
+          music.setPlaying(false);
+        }
       }
     }, 3200);
   }
@@ -158,6 +161,7 @@ const input = new InputManager(canvas, {
     } else if (screen === 'perk') {
       sim.closePerkMenu();
       screen = 'playing';
+      music.setPlaying(true);
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
     } else if (screen === 'scores') {
@@ -249,6 +253,7 @@ const hud = new HudController({
   onOpenPerkMenu: () => {
     if (screen === 'playing' && sim.openPerkMenu()) {
       screen = 'perk';
+      music.setPlaying(false);
       input.clearMenuQueues();
     }
   },
@@ -256,6 +261,7 @@ const hud = new HudController({
     if (screen === 'perk') {
       sim.closePerkMenu();
       screen = 'playing';
+      music.setPlaying(true);
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
     }
@@ -290,6 +296,7 @@ const hud = new HudController({
     sim.applyPerkChoice(idx);
     if (sim.phase === 'playing') {
       screen = 'playing';
+      music.setPlaying(true);
     }
   },
   onSelectWeaponSlot: (idx) => {
@@ -340,6 +347,7 @@ const menuNav = new MenuNavigator({
     } else if (screen === 'perk') {
       sim.closePerkMenu();
       screen = 'playing';
+      music.setPlaying(true);
       input.beginPostMenuGrace(0.22);
     } else if (screen === 'scores') {
       screen = previousScreenBeforeScores;
@@ -358,8 +366,21 @@ if (paramBot) {
   startNewRun('campaign', true, paramLevel);
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    audio.suspendForHide();
+  } else {
+    audio.resumeFromShow();
+  }
+});
+
+let resizeRafId = 0;
 window.addEventListener('resize', () => {
-  renderer.resize(window.innerWidth, window.innerHeight);
+  if (resizeRafId !== 0) return;
+  resizeRafId = requestAnimationFrame(() => {
+    resizeRafId = 0;
+    renderer.resize(window.innerWidth, window.innerHeight);
+  });
 });
 
 let lastTime = performance.now();
@@ -415,6 +436,7 @@ function frame(now: number): void {
         } else if (screen !== 'title') {
           if (sim.phase === 'awaiting_perk') {
             screen = 'perk';
+            music.setPlaying(false);
           } else if (sim.phase === 'victory') {
             screen = 'victory';
             music.setPlaying(false);
@@ -454,6 +476,7 @@ function frame(now: number): void {
             }
           } else if (screen === 'perk' && sim.phase === 'playing') {
             screen = 'playing';
+            music.setPlaying(true);
           }
         }
       }
@@ -461,7 +484,7 @@ function frame(now: number): void {
     }
 
     if (screen === 'playing') {
-      music.update(rawDt, sim.levelNumber, sim.levelDef.isBoss, sim.timeSlowFactor);
+      music.setState(sim.levelNumber, sim.levelDef.isBoss, sim.timeSlowFactor);
     }
   }
 
@@ -475,13 +498,24 @@ function frame(now: number): void {
     }
   }
 
-  renderer.render(sim, screen === 'playing' && !botDemoActive, input.activeDevice);
-  hud.update(sim, screen, botDemoActive && screen !== 'title', rawDt, input.activeDevice);
+  const renderAlpha =
+    !paused && (screen === 'title' || screen === 'playing') && renderer.scene.hitstopTimer <= 0
+      ? Math.max(0, Math.min(1, accumulator / FIXED_DT))
+      : 1;
+  renderer.render(sim, screen === 'playing' && !botDemoActive, input.activeDevice, renderAlpha);
+  hud.update(
+    sim,
+    screen,
+    botDemoActive && screen !== 'title',
+    rawDt,
+    input.activeDevice,
+    audio.needsUserGesture()
+  );
 
   // Universal dialog navigation invariant: EVERY dialog is usable via keyboard & controller
   if (screen !== 'playing') {
     const menuIn = input.pollMenuInput(rawDt);
-    menuNav.update(hud.getActiveOverlayElement(screen), menuIn);
+    menuNav.update(hud.getActiveOverlayElement(screen), menuIn, hud.menuVersion);
   } else {
     menuNav.clearFocus();
   }

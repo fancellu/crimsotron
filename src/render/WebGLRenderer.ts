@@ -36,11 +36,34 @@ function linkProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: strin
   return prog;
 }
 
+interface BlurUniforms {
+  uTex: WebGLUniformLocation | null;
+  uTexelSize: WebGLUniformLocation | null;
+  uDir: WebGLUniformLocation | null;
+}
+
+interface CompUniforms {
+  uSceneTex: WebGLUniformLocation | null;
+  uBloomTex: WebGLUniformLocation | null;
+  uResolution: WebGLUniformLocation | null;
+  uSceneSize: WebGLUniformLocation | null;
+  uTime: WebGLUniformLocation | null;
+  uCrtMode: WebGLUniformLocation | null;
+  uTimeSlow: WebGLUniformLocation | null;
+  uDamageFlash: WebGLUniformLocation | null;
+  uLowHp: WebGLUniformLocation | null;
+  uShockwaveCount: WebGLUniformLocation | null;
+  uShockwaves: WebGLUniformLocation | null;
+  uLightCount: WebGLUniformLocation | null;
+  uLightPosRad: WebGLUniformLocation | null;
+  uLightCol: WebGLUniformLocation | null;
+}
+
 /**
  * Multi-pass WebGL2 GLSL compositor with crisp NEAREST scene upscaling,
  * half-res separable phosphor bloom, shockwave UV distortion, dynamic 2D point lighting,
  * Time-Slow color grading, and toggleable CRT scanlines/curvature.
- * Gracefully falls back to 2D canvas if WebGL2 is unavailable.
+ * Caches all uniform locations once and updates textures in-place via `texSubImage2D`.
  */
 export class WebGLRenderer {
   public readonly canvas: HTMLCanvasElement;
@@ -52,6 +75,8 @@ export class WebGLRenderer {
   private ctx2d: CanvasRenderingContext2D | null = null;
   private blurProg: WebGLProgram | null = null;
   private compProg: WebGLProgram | null = null;
+  private blurLoc: BlurUniforms | null = null;
+  private compLoc: CompUniforms | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private sceneTex: WebGLTexture | null = null;
   private emissiveTex: WebGLTexture | null = null;
@@ -105,6 +130,28 @@ export class WebGLRenderer {
     this.blurProg = linkProgram(gl, FULLSCREEN_VERT, BLOOM_BLUR_FRAG);
     this.compProg = linkProgram(gl, FULLSCREEN_VERT, COMPOSITE_FRAG);
 
+    this.blurLoc = {
+      uTex: gl.getUniformLocation(this.blurProg, 'uTex'),
+      uTexelSize: gl.getUniformLocation(this.blurProg, 'uTexelSize'),
+      uDir: gl.getUniformLocation(this.blurProg, 'uDir'),
+    };
+    this.compLoc = {
+      uSceneTex: gl.getUniformLocation(this.compProg, 'uSceneTex'),
+      uBloomTex: gl.getUniformLocation(this.compProg, 'uBloomTex'),
+      uResolution: gl.getUniformLocation(this.compProg, 'uResolution'),
+      uSceneSize: gl.getUniformLocation(this.compProg, 'uSceneSize'),
+      uTime: gl.getUniformLocation(this.compProg, 'uTime'),
+      uCrtMode: gl.getUniformLocation(this.compProg, 'uCrtMode'),
+      uTimeSlow: gl.getUniformLocation(this.compProg, 'uTimeSlow'),
+      uDamageFlash: gl.getUniformLocation(this.compProg, 'uDamageFlash'),
+      uLowHp: gl.getUniformLocation(this.compProg, 'uLowHp'),
+      uShockwaveCount: gl.getUniformLocation(this.compProg, 'uShockwaveCount'),
+      uShockwaves: gl.getUniformLocation(this.compProg, 'uShockwaves'),
+      uLightCount: gl.getUniformLocation(this.compProg, 'uLightCount'),
+      uLightPosRad: gl.getUniformLocation(this.compProg, 'uLightPosRad'),
+      uLightCol: gl.getUniformLocation(this.compProg, 'uLightCol'),
+    };
+
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
     const buf = gl.createBuffer()!;
@@ -144,8 +191,13 @@ export class WebGLRenderer {
     this.canvas.height = h;
     this.scene.resize(screenW, screenH);
 
-    if (this.gl && this.bloomTexA && this.bloomTexB) {
+    if (this.gl && this.sceneTex && this.emissiveTex && this.bloomTexA && this.bloomTexB) {
       const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.scene.viewW, this.scene.viewH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindTexture(gl.TEXTURE_2D, this.emissiveTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.scene.viewW, this.scene.viewH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
       this.bloomW = Math.max(64, Math.round(this.scene.viewW / 2));
       this.bloomH = Math.max(64, Math.round(this.scene.viewH / 2));
       gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
@@ -164,9 +216,19 @@ export class WebGLRenderer {
     return this.crtMode === 2 ? 'CRT Arcade' : this.crtMode === 1 ? 'Sharp + Bloom' : 'Raw Pixels';
   }
 
-  public render(sim: GameSim, showReticle: boolean, activeDevice: InputDevice = 'kbm'): void {
-    const { lights, shockwaves } = this.scene.render(sim, showReticle, activeDevice);
-    if (!this.usingWebGL || !this.gl || !this.blurProg || !this.compProg || !this.vao) {
+  public render(
+    sim: GameSim,
+    showReticle: boolean,
+    activeDevice: InputDevice = 'kbm',
+    alpha = 1
+  ): void {
+    const { lights, lightCount, shockwaves, shockwaveCount } = this.scene.render(
+      sim,
+      showReticle,
+      activeDevice,
+      alpha
+    );
+    if (!this.usingWebGL || !this.gl || !this.blurProg || !this.compProg || !this.blurLoc || !this.compLoc || !this.vao) {
       if (this.ctx2d) {
         this.ctx2d.imageSmoothingEnabled = false;
         this.ctx2d.drawImage(this.scene.sceneCanvas, 0, 0, this.canvas.width, this.canvas.height);
@@ -175,46 +237,48 @@ export class WebGLRenderer {
     }
 
     const gl = this.gl;
+    const blurLoc = this.blurLoc;
+    const compLoc = this.compLoc;
     gl.bindVertexArray(this.vao);
 
-    // Upload offscreen scene + emissive textures
+    // Upload offscreen scene + emissive canvases in-place (zero texture reallocation)
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.scene.sceneCanvas);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.scene.sceneCanvas);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.emissiveTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.scene.emissiveCanvas);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.scene.emissiveCanvas);
 
     // Pass 1: separable bloom blur (horizontal -> vertical)
     if (this.crtMode >= 1) {
       gl.useProgram(this.blurProg);
       gl.viewport(0, 0, this.bloomW, this.bloomH);
-      gl.uniform1i(gl.getUniformLocation(this.blurProg, 'uTex'), 0);
-      gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uTexelSize'), 1 / this.bloomW, 1 / this.bloomH);
+      gl.uniform1i(blurLoc.uTex, 0);
+      gl.uniform2f(blurLoc.uTexelSize, 1 / this.bloomW, 1 / this.bloomH);
 
       // Horizontal pass from emissiveTex -> fboA
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.emissiveTex);
-      gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 1, 0);
+      gl.uniform2f(blurLoc.uDir, 1, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       // Vertical pass from bloomTexA -> fboB
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
       gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
-      gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 0, 1);
+      gl.uniform2f(blurLoc.uDir, 0, 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       // Extra soft bloom pass
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA);
       gl.bindTexture(gl.TEXTURE_2D, this.bloomTexB);
-      gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 1.8, 0);
+      gl.uniform2f(blurLoc.uDir, 1.8, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
       gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
-      gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 0, 1.8);
+      gl.uniform2f(blurLoc.uDir, 0, 1.8);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
@@ -225,31 +289,36 @@ export class WebGLRenderer {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.uniform1i(gl.getUniformLocation(this.compProg, 'uSceneTex'), 0);
+    gl.uniform1i(compLoc.uSceneTex, 0);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.bloomTexB);
-    gl.uniform1i(gl.getUniformLocation(this.compProg, 'uBloomTex'), 1);
+    gl.uniform1i(compLoc.uBloomTex, 1);
 
-    gl.uniform2f(gl.getUniformLocation(this.compProg, 'uResolution'), this.canvas.width, this.canvas.height);
-    gl.uniform2f(gl.getUniformLocation(this.compProg, 'uSceneSize'), this.scene.viewW, this.scene.viewH);
-    gl.uniform1f(gl.getUniformLocation(this.compProg, 'uTime'), sim.time);
-    gl.uniform1i(gl.getUniformLocation(this.compProg, 'uCrtMode'), this.crtMode);
-    gl.uniform1f(gl.getUniformLocation(this.compProg, 'uTimeSlow'), sim.timeSlowFactor);
-    gl.uniform1f(gl.getUniformLocation(this.compProg, 'uDamageFlash'), this.scene.damageFlash);
+    gl.uniform2f(compLoc.uResolution, this.canvas.width, this.canvas.height);
+    gl.uniform2f(compLoc.uSceneSize, this.scene.viewW, this.scene.viewH);
+    gl.uniform1f(compLoc.uTime, sim.time);
+    gl.uniform1i(compLoc.uCrtMode, this.crtMode);
+    gl.uniform1f(compLoc.uTimeSlow, sim.timeSlowFactor);
+    gl.uniform1f(compLoc.uDamageFlash, this.scene.damageFlash);
 
     const hpPct = sim.player.hp / Math.max(1, sim.player.maxHp);
     const lowHp = hpPct < 0.32 ? (0.32 - hpPct) / 0.32 : 0;
-    gl.uniform1f(gl.getUniformLocation(this.compProg, 'uLowHp'), lowHp);
+    gl.uniform1f(compLoc.uLowHp, lowHp);
 
-    this.uploadShockwaves(gl, this.compProg, shockwaves);
-    this.uploadLights(gl, this.compProg, lights);
+    this.uploadShockwaves(gl, compLoc, shockwaves, shockwaveCount);
+    this.uploadLights(gl, compLoc, lights, lightCount);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  private uploadShockwaves(gl: WebGL2RenderingContext, prog: WebGLProgram, list: ShockwaveUniform[]): void {
-    const n = Math.min(8, list.length);
+  private uploadShockwaves(
+    gl: WebGL2RenderingContext,
+    loc: CompUniforms,
+    list: ShockwaveUniform[],
+    count: number
+  ): void {
+    const n = Math.min(8, count);
     for (let i = 0; i < n; i++) {
       const s = list[i]!;
       this.swData[i * 4 + 0] = s.uvX;
@@ -257,12 +326,17 @@ export class WebGLRenderer {
       this.swData[i * 4 + 2] = s.radius;
       this.swData[i * 4 + 3] = s.strength;
     }
-    gl.uniform1i(gl.getUniformLocation(prog, 'uShockwaveCount'), n);
-    gl.uniform4fv(gl.getUniformLocation(prog, 'uShockwaves'), this.swData);
+    gl.uniform1i(loc.uShockwaveCount, n);
+    gl.uniform4fv(loc.uShockwaves, this.swData);
   }
 
-  private uploadLights(gl: WebGL2RenderingContext, prog: WebGLProgram, list: PointLight[]): void {
-    const n = Math.min(16, list.length);
+  private uploadLights(
+    gl: WebGL2RenderingContext,
+    loc: CompUniforms,
+    list: PointLight[],
+    count: number
+  ): void {
+    const n = Math.min(16, count);
     for (let i = 0; i < n; i++) {
       const l = list[i]!;
       this.lightPosData[i * 4 + 0] = l.uvX;
@@ -273,8 +347,8 @@ export class WebGLRenderer {
       this.lightColData[i * 3 + 1] = l.g;
       this.lightColData[i * 3 + 2] = l.b;
     }
-    gl.uniform1i(gl.getUniformLocation(prog, 'uLightCount'), n);
-    gl.uniform4fv(gl.getUniformLocation(prog, 'uLightPosRad'), this.lightPosData);
-    gl.uniform3fv(gl.getUniformLocation(prog, 'uLightCol'), this.lightColData);
+    gl.uniform1i(loc.uLightCount, n);
+    gl.uniform4fv(loc.uLightPosRad, this.lightPosData);
+    gl.uniform3fv(loc.uLightCol, this.lightColData);
   }
 }

@@ -75,6 +75,7 @@ export class HudController {
   private readonly nextQuestBtn: HTMLButtonElement;
   private readonly questSelectBtn: HTMLButtonElement;
   private readonly perkReadyBtn: HTMLButtonElement;
+  private readonly audioHintEl: HTMLElement;
   private readonly perkModalTitleEl: HTMLElement;
   private readonly perkModalSubEl: HTMLElement;
   private readonly perkLaterBtn: HTMLButtonElement;
@@ -113,9 +114,60 @@ export class HudController {
   private readonly muteBtn: HTMLButtonElement;
 
   private lastPerkSignature = '';
-  private lastOwnedPerksSignature = '';
+  private lastOwnedPerksKeyCount = -1;
+  private lastOwnedPerksTotal = -1;
   private lastPauseUnlocksSignature = '';
-  private lastSlotsSignature = '';
+  private lastEndSignature = '';
+  private lastScreen: ScreenState | null = null;
+  private lastBotDemoBadgeText = '';
+  private lastTakeOverVisible = false;
+  private lastHpPct = -1;
+  private lastShPct = -1;
+  private lastHpText = '';
+  private lastXpPct = -1;
+  private lastLvlText = '';
+  private lastScoreText = '';
+  private lastPerkReadyVisible = false;
+  private lastPerkReadyText = '';
+  private lastAudioHintVisible = false;
+  private lastComboVisible = false;
+  private lastComboText = '';
+  private lastSectorText = '';
+  private lastSectorSub = '';
+  private lastEnemyCountText = '';
+  private lastBossVisible = false;
+  private lastBossName = '';
+  private lastBossPct = -1;
+  private lastDropBtnText = '';
+  private lastPerkModalTitle = '';
+  private lastPerkModalSub = '';
+  private lastPerkLaterText = '';
+  private lastActiveDevice: InputDevice | null = null;
+  public menuVersion = 0;
+
+  private readonly buffNodes: Array<{
+    el: HTMLSpanElement;
+    prefix: string;
+    lastText: string;
+    visible: boolean;
+  }> = [];
+
+  private readonly slotViews: Array<{
+    btn: HTMLButtonElement;
+    keyEl: HTMLSpanElement;
+    tagEl: HTMLSpanElement;
+    nameEl: HTMLDivElement;
+    ammoBarEl: HTMLDivElement;
+    ammoFillEl: HTMLDivElement;
+    ammoTextEl: HTMLDivElement;
+    emptyEl: HTMLSpanElement;
+    lastSig: string;
+    lastScale: string;
+    lastAmmoText: string;
+    lastReloading: boolean;
+    lastActive: boolean;
+  }> = [];
+
   private bannerTimer = 0;
   private scoresTab: ScoreMode = 'campaign';
   private questTier: 1 | 2 | 3 = 1;
@@ -147,6 +199,7 @@ export class HudController {
     this.nextQuestBtn = document.getElementById('btn-next-quest') as HTMLButtonElement;
     this.questSelectBtn = document.getElementById('btn-quest-select') as HTMLButtonElement;
     this.perkReadyBtn = document.getElementById('btn-perk-ready') as HTMLButtonElement;
+    this.audioHintEl = document.getElementById('audio-hint')!;
     this.perkModalTitleEl = document.getElementById('perk-modal-title')!;
     this.perkModalSubEl = document.getElementById('perk-modal-sub')!;
     this.perkLaterBtn = document.getElementById('btn-perk-later') as HTMLButtonElement;
@@ -184,7 +237,92 @@ export class HudController {
     this.autoFireBtn = document.getElementById('btn-autofire') as HTMLButtonElement;
     this.muteBtn = document.getElementById('btn-mute') as HTMLButtonElement;
 
+    this.initPersistentBuffs();
+    this.initPersistentWeaponSlots();
     this.bindButtons();
+  }
+
+  private initPersistentBuffs(): void {
+    const defs: Array<{ cls: string; prefix: string }> = [
+      { cls: 'buff gold hidden', prefix: 'OVERDRIVE' },
+      { cls: 'buff fire hidden', prefix: 'FIRE AMMO' },
+      { cls: 'buff purple hidden', prefix: '2X XP' },
+      { cls: 'buff cyan hidden', prefix: 'HOT SWAP' },
+      { cls: 'buff green hidden', prefix: 'SHEPHERD' },
+      { cls: 'buff purple hidden', prefix: 'REFLEX' },
+      { cls: 'buff cyan hidden', prefix: 'FREEZE' },
+      { cls: 'buff gold hidden', prefix: 'ENERGIZER' },
+    ];
+    this.buffsEl.innerHTML = '';
+    for (const d of defs) {
+      const el = document.createElement('span');
+      el.className = d.cls;
+      this.buffsEl.appendChild(el);
+      this.buffNodes.push({ el, prefix: d.prefix, lastText: '', visible: false });
+    }
+  }
+
+  private initPersistentWeaponSlots(): void {
+    this.slotsEl.innerHTML = '';
+    for (let i = 0; i < MAX_SLOTS; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-slot empty';
+      btn.dataset.slot = String(i);
+
+      const top = document.createElement('div');
+      top.className = 'w-top';
+      const keyEl = document.createElement('span');
+      keyEl.className = 'w-key';
+      const tagEl = document.createElement('span');
+      tagEl.className = 'w-tag hidden';
+      top.appendChild(keyEl);
+      top.appendChild(tagEl);
+
+      const emptyEl = document.createElement('span');
+      emptyEl.className = 'w-empty';
+      emptyEl.textContent = 'EMPTY';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'w-name hidden';
+
+      const ammoBarEl = document.createElement('div');
+      ammoBarEl.className = 'w-ammo-bar hidden';
+      const ammoFillEl = document.createElement('div');
+      ammoFillEl.className = 'w-ammo-fill';
+      ammoBarEl.appendChild(ammoFillEl);
+
+      const ammoTextEl = document.createElement('div');
+      ammoTextEl.className = 'w-ammo-text hidden';
+
+      btn.appendChild(top);
+      btn.appendChild(emptyEl);
+      btn.appendChild(nameEl);
+      btn.appendChild(ammoBarEl);
+      btn.appendChild(ammoTextEl);
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        this.cb.onSelectWeaponSlot(i);
+      });
+
+      this.slotsEl.appendChild(btn);
+      this.slotViews.push({
+        btn,
+        keyEl,
+        tagEl,
+        nameEl,
+        ammoBarEl,
+        ammoFillEl,
+        ammoTextEl,
+        emptyEl,
+        lastSig: '',
+        lastScale: '',
+        lastAmmoText: '',
+        lastReloading: false,
+        lastActive: false,
+      });
+    }
   }
 
   private bindButtons(): void {
@@ -326,6 +464,7 @@ export class HudController {
         if (id) this.cb.onStartQuest(id);
       });
     });
+    this.menuVersion++;
   }
 
   public renderUnlocks(): void {
@@ -393,6 +532,7 @@ export class HudController {
         `;
       }).join('');
     }
+    this.menuVersion++;
   }
 
   public setScoresMode(mode: GameMode): void {
@@ -420,6 +560,7 @@ export class HudController {
         return `<div class="score-row"><span class="rank">#${idx + 1}</span><span class="val">${primary}</span><span class="meta">${meta}</span></div>`;
       })
       .join('');
+    this.menuVersion++;
   }
 
   public getActiveOverlayElement(screen: ScreenState): HTMLElement | null {
@@ -449,109 +590,203 @@ export class HudController {
     screen: ScreenState,
     botDemoActive: boolean,
     dt: number,
-    activeDevice: InputDevice = 'kbm'
+    activeDevice: InputDevice = 'kbm',
+    audioLocked = false
   ): void {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.bannerEl.classList.add('hidden');
     }
 
-    this.titleEl.classList.toggle('hidden', screen !== 'title');
-    this.hudEl.classList.toggle('hidden', screen === 'title' || screen === 'scores' || screen === 'quests' || screen === 'unlocks');
-    this.perkEl.classList.toggle('hidden', screen !== 'perk');
-    this.pauseEl.classList.toggle('hidden', screen !== 'paused');
-    this.scoresEl.classList.toggle('hidden', screen !== 'scores');
-    this.questEl.classList.toggle('hidden', screen !== 'quests');
-    this.unlocksEl.classList.toggle('hidden', screen !== 'unlocks');
-    this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
+    if (screen !== this.lastScreen) {
+      this.lastScreen = screen;
+      this.titleEl.classList.toggle('hidden', screen !== 'title');
+      this.hudEl.classList.toggle(
+        'hidden',
+        screen === 'title' || screen === 'scores' || screen === 'quests' || screen === 'unlocks'
+      );
+      this.perkEl.classList.toggle('hidden', screen !== 'perk');
+      this.pauseEl.classList.toggle('hidden', screen !== 'paused');
+      this.scoresEl.classList.toggle('hidden', screen !== 'scores');
+      this.questEl.classList.toggle('hidden', screen !== 'quests');
+      this.unlocksEl.classList.toggle('hidden', screen !== 'unlocks');
+      this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
+      this.botBadge.classList.toggle('hidden', !botDemoActive);
+      this.menuVersion++;
+      if (screen !== 'victory' && screen !== 'game_over') {
+        this.lastEndSignature = '';
+      }
+    }
 
     this.botBadge.classList.toggle('hidden', !botDemoActive);
     if (botDemoActive) {
-      this.botBadge.textContent =
+      const badgeTxt =
         activeDevice === 'gamepad'
           ? 'BOT DEMO · [START] MENU'
           : activeDevice === 'touch'
             ? 'BOT DEMO · TAP ❚❚ MENU'
             : 'BOT DEMO · [ESC] MENU · [F8] TAKE OVER';
+      if (badgeTxt !== this.lastBotDemoBadgeText) {
+        this.lastBotDemoBadgeText = badgeTxt;
+        this.botBadge.textContent = badgeTxt;
+      }
     }
-    this.takeOverBtn.classList.toggle('hidden', !(screen === 'paused' && botDemoActive));
+    const takeOverVisible = screen === 'paused' && botDemoActive;
+    if (takeOverVisible !== this.lastTakeOverVisible) {
+      this.lastTakeOverVisible = takeOverVisible;
+      this.takeOverBtn.classList.toggle('hidden', !takeOverVisible);
+      this.menuVersion++;
+    }
 
     const p = sim.player;
-    const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
-    const shPct = Math.max(0, Math.min(100, (p.shield / Math.max(1, p.maxShield)) * 100));
-    this.hpFill.style.width = `${hpPct}%`;
-    this.shieldFill.style.width = `${shPct}%`;
-    this.hpText.textContent = `${Math.ceil(p.hp)}/${p.maxHp}${p.shield > 0 ? ` +${Math.ceil(p.shield)}` : ''}`;
+    const hpPct = Math.round(Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100)) * 2) / 2;
+    if (hpPct !== this.lastHpPct) {
+      this.lastHpPct = hpPct;
+      this.hpFill.style.width = `${hpPct}%`;
+    }
+    const shPct = Math.round(Math.max(0, Math.min(100, (p.shield / Math.max(1, p.maxShield)) * 100)) * 2) / 2;
+    if (shPct !== this.lastShPct) {
+      this.lastShPct = shPct;
+      this.shieldFill.style.width = `${shPct}%`;
+    }
+    const hpText = `${Math.ceil(p.hp)}/${p.maxHp}${p.shield > 0 ? ` +${Math.ceil(p.shield)}` : ''}`;
+    if (hpText !== this.lastHpText) {
+      this.lastHpText = hpText;
+      this.hpText.textContent = hpText;
+    }
 
-    const xpPct = Math.max(0, Math.min(100, (p.xp / Math.max(1, p.nextXp)) * 100));
-    this.xpFill.style.width = `${xpPct}%`;
-    this.levelBadge.textContent = `LV ${p.xpLevel}`;
+    const xpPct = Math.round(Math.max(0, Math.min(100, (p.xp / Math.max(1, p.nextXp)) * 100)) * 2) / 2;
+    if (xpPct !== this.lastXpPct) {
+      this.lastXpPct = xpPct;
+      this.xpFill.style.width = `${xpPct}%`;
+    }
+    const lvlText = `LV ${p.xpLevel}`;
+    if (lvlText !== this.lastLvlText) {
+      this.lastLvlText = lvlText;
+      this.levelBadge.textContent = lvlText;
+    }
 
-    this.scoreText.textContent =
+    const scoreText =
       sim.mode === 'quest' ? formatTime(sim.levelTime) : p.score.toLocaleString();
+    if (scoreText !== this.lastScoreText) {
+      this.lastScoreText = scoreText;
+      this.scoreText.textContent = scoreText;
+    }
 
     // Non-blocking Crimsonland-style banked perk badge
     const showPerkReady = screen === 'playing' && !sim.perksDisabled && p.pendingPerks > 0;
-    this.perkReadyBtn.classList.toggle('hidden', !showPerkReady);
+    if (showPerkReady !== this.lastPerkReadyVisible) {
+      this.lastPerkReadyVisible = showPerkReady;
+      this.perkReadyBtn.classList.toggle('hidden', !showPerkReady);
+    }
     if (showPerkReady) {
       const count = p.pendingPerks;
-      if (activeDevice === 'gamepad') {
-        this.perkReadyBtn.textContent = count > 1 ? `★ ${count} PERKS READY · [SELECT]` : '★ YOU HAVE A PERK · [SELECT]';
-      } else if (activeDevice === 'touch') {
-        this.perkReadyBtn.textContent = count > 1 ? `★ TAP: ${count} PERKS` : '★ TAP FOR PERK';
-      } else {
-        this.perkReadyBtn.textContent = count > 1 ? `★ ${count} PERKS READY · [TAB]` : '★ YOU HAVE A PERK · [TAB]';
+      const readyTxt =
+        activeDevice === 'gamepad'
+          ? count > 1
+            ? `★ ${count} PERKS READY · [SELECT]`
+            : '★ YOU HAVE A PERK · [SELECT]'
+          : activeDevice === 'touch'
+            ? count > 1
+              ? `★ TAP: ${count} PERKS`
+              : '★ TAP FOR PERK'
+            : count > 1
+              ? `★ ${count} PERKS READY · [TAB]`
+              : '★ YOU HAVE A PERK · [TAB]';
+      if (readyTxt !== this.lastPerkReadyText) {
+        this.lastPerkReadyText = readyTxt;
+        this.perkReadyBtn.textContent = readyTxt;
       }
     }
 
-    if (p.rescueCombo > 1 && p.rescueComboTimer > 0) {
-      this.comboText.textContent = `RESCUE x${p.rescueCombo}`;
-      this.comboText.classList.remove('hidden');
-    } else {
-      this.comboText.classList.add('hidden');
+    // Gamepad-only audio unlock hint (browsers require keyboard/pointer gesture)
+    const showAudioHint = screen === 'playing' && activeDevice === 'gamepad' && audioLocked;
+    if (showAudioHint !== this.lastAudioHintVisible) {
+      this.lastAudioHintVisible = showAudioHint;
+      this.audioHintEl.classList.toggle('hidden', !showAudioHint);
     }
 
+    const comboVisible = p.rescueCombo > 1 && p.rescueComboTimer > 0;
+    if (comboVisible !== this.lastComboVisible) {
+      this.lastComboVisible = comboVisible;
+      this.comboText.classList.toggle('hidden', !comboVisible);
+    }
+    if (comboVisible) {
+      const comboTxt = `RESCUE x${p.rescueCombo}`;
+      if (comboTxt !== this.lastComboText) {
+        this.lastComboText = comboTxt;
+        this.comboText.textContent = comboTxt;
+      }
+    }
+
+    let sectorText: string;
+    let sectorSub: string;
+    let enemyCountText: string;
     if (sim.mode === 'survival') {
-      this.sectorText.textContent = 'SURVIVAL';
-      this.sectorSub.textContent = `LV ${p.xpLevel} · ${formatTime(sim.time)}`;
-      this.enemyCount.textContent = `${sim.enemies.length} HOSTILES`;
+      sectorText = 'SURVIVAL';
+      sectorSub = `LV ${p.xpLevel} · ${formatTime(sim.time)}`;
+      enemyCountText = `${sim.enemies.length} HOSTILES`;
     } else if (sim.mode === 'quest' && sim.questDef) {
-      this.sectorText.textContent = `QUEST ${sim.questDef.id}`;
-      this.sectorSub.textContent = sim.questDef.title;
-      const remaining =
-        sim.enemies.length +
-        sim.spawns.reduce((acc, s) => acc + Math.max(0, s.count - s.spawned), 0);
-      this.enemyCount.textContent = `${remaining} HOSTILES`;
+      sectorText = `QUEST ${sim.questDef.id}`;
+      sectorSub = sim.questDef.title;
+      let pending = sim.enemies.length;
+      for (let i = 0; i < sim.spawns.length; i++) {
+        const s = sim.spawns[i]!;
+        if (s.count > s.spawned) pending += s.count - s.spawned;
+      }
+      enemyCountText = `${pending} HOSTILES`;
     } else {
-      this.sectorText.textContent = `SECTOR ${sim.levelNumber}`;
-      this.sectorSub.textContent = sim.levelDef.name;
-      const remaining =
-        sim.enemies.length +
-        sim.spawns.reduce((acc, s) => acc + Math.max(0, s.count - s.spawned), 0);
-      this.enemyCount.textContent = `${remaining} HOSTILES`;
+      sectorText = `SECTOR ${sim.levelNumber}`;
+      sectorSub = sim.levelDef.name;
+      let pending = sim.enemies.length;
+      for (let i = 0; i < sim.spawns.length; i++) {
+        const s = sim.spawns[i]!;
+        if (s.count > s.spawned) pending += s.count - s.spawned;
+      }
+      enemyCountText = `${pending} HOSTILES`;
+    }
+    if (sectorText !== this.lastSectorText) {
+      this.lastSectorText = sectorText;
+      this.sectorText.textContent = sectorText;
+    }
+    if (sectorSub !== this.lastSectorSub) {
+      this.lastSectorSub = sectorSub;
+      this.sectorSub.textContent = sectorSub;
+    }
+    if (enemyCountText !== this.lastEnemyCountText) {
+      this.lastEnemyCountText = enemyCountText;
+      this.enemyCount.textContent = enemyCountText;
     }
 
     // Boss HP bar
     const boss = sim.getActiveBoss();
+    const bossVisible = boss !== null;
+    if (bossVisible !== this.lastBossVisible) {
+      this.lastBossVisible = bossVisible;
+      this.bossBar.classList.toggle('hidden', !bossVisible);
+    }
     if (boss) {
-      this.bossBar.classList.remove('hidden');
-      this.bossName.textContent = ENEMY_DEFS[boss.type].name;
-      this.bossFill.style.width = `${Math.max(0, (boss.hp / Math.max(1, boss.maxHp)) * 100)}%`;
-    } else {
-      this.bossBar.classList.add('hidden');
+      const bName = ENEMY_DEFS[boss.type].name;
+      if (bName !== this.lastBossName) {
+        this.lastBossName = bName;
+        this.bossName.textContent = bName;
+      }
+      const bPct = Math.round(Math.max(0, (boss.hp / Math.max(1, boss.maxHp)) * 100) * 2) / 2;
+      if (bPct !== this.lastBossPct) {
+        this.lastBossPct = bPct;
+        this.bossFill.style.width = `${bPct}%`;
+      }
     }
 
-    // Active buffs row
-    const buffs: string[] = [];
-    if (p.overdriveTimer > 0) buffs.push(`<span class="buff gold">OVERDRIVE ${p.overdriveTimer.toFixed(1)}s</span>`);
-    if (p.fireBulletsTimer > 0) buffs.push(`<span class="buff fire">FIRE AMMO ${p.fireBulletsTimer.toFixed(1)}s</span>`);
-    if (p.doubleXpTimer > 0) buffs.push(`<span class="buff purple">2X XP ${p.doubleXpTimer.toFixed(1)}s</span>`);
-    if (p.hotSwapTimer > 0) buffs.push(`<span class="buff cyan">HOT SWAP ${p.hotSwapTimer.toFixed(1)}s</span>`);
-    if (p.shepherdTimer > 0) buffs.push(`<span class="buff green">SHEPHERD ${p.shepherdTimer.toFixed(1)}s</span>`);
-    if (p.reflexBoostTimer > 0) buffs.push(`<span class="buff purple">REFLEX ${p.reflexBoostTimer.toFixed(1)}s</span>`);
-    if (p.freezeTimer > 0) buffs.push(`<span class="buff cyan">FREEZE ${p.freezeTimer.toFixed(1)}s</span>`);
-    if (p.energizerTimer > 0) buffs.push(`<span class="buff gold">ENERGIZER ${p.energizerTimer.toFixed(1)}s</span>`);
-    this.buffsEl.innerHTML = buffs.join('');
+    // Active buffs row (persistent nodes — zero innerHTML rebuilds per frame!)
+    this.updateBuffNode(0, p.overdriveTimer);
+    this.updateBuffNode(1, p.fireBulletsTimer);
+    this.updateBuffNode(2, p.doubleXpTimer);
+    this.updateBuffNode(3, p.hotSwapTimer);
+    this.updateBuffNode(4, p.shepherdTimer);
+    this.updateBuffNode(5, p.reflexBoostTimer);
+    this.updateBuffNode(6, p.freezeTimer);
+    this.updateBuffNode(7, p.energizerTimer);
 
     // Owned perks chips (on HUD + inside Pause menu)
     this.renderOwnedPerks(sim);
@@ -560,24 +795,41 @@ export class HudController {
     }
 
     // Input-aware weapon rack hints & drop button
-    this.lbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
-    this.rbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
-    this.dropBtnEl.textContent =
+    if (activeDevice !== this.lastActiveDevice) {
+      this.lastActiveDevice = activeDevice;
+      this.lbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
+      this.rbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
+    }
+    const dropTxt =
       activeDevice === 'gamepad' ? '[B] DROP' : activeDevice === 'touch' ? 'DROP' : '[G] DROP';
+    if (dropTxt !== this.lastDropBtnText) {
+      this.lastDropBtnText = dropTxt;
+      this.dropBtnEl.textContent = dropTxt;
+    }
 
-    // 3-slot weapon rack
+    // 3-slot weapon rack (persistent DOM nodes)
     this.renderWeaponSlots(sim, activeDevice);
 
     // Perk cards when awaiting choice
     if (screen === 'perk') {
-      this.perkModalTitleEl.textContent =
-        p.pendingPerks > 1 ? `CHOOSE A PERK (${p.pendingPerks} BANKED)` : 'CHOOSE A PERK';
-      this.perkModalSubEl.textContent =
+      const mTitle = p.pendingPerks > 1 ? `CHOOSE A PERK (${p.pendingPerks} BANKED)` : 'CHOOSE A PERK';
+      if (mTitle !== this.lastPerkModalTitle) {
+        this.lastPerkModalTitle = mTitle;
+        this.perkModalTitleEl.textContent = mTitle;
+      }
+      const mSub =
         activeDevice === 'gamepad'
           ? 'Pick now or press [B] / [START] to save for later'
           : 'Pick now or press ESC to save for later';
-      this.perkLaterBtn.textContent =
-        activeDevice === 'gamepad' ? 'SAVE FOR LATER [B]' : 'SAVE FOR LATER [ESC]';
+      if (mSub !== this.lastPerkModalSub) {
+        this.lastPerkModalSub = mSub;
+        this.perkModalSubEl.textContent = mSub;
+      }
+      const laterTxt = activeDevice === 'gamepad' ? 'SAVE FOR LATER [B]' : 'SAVE FOR LATER [ESC]';
+      if (laterTxt !== this.lastPerkLaterText) {
+        this.lastPerkLaterText = laterTxt;
+        this.perkLaterBtn.textContent = laterTxt;
+      }
       const sig = `${p.perkChoices.join(',')}|${activeDevice}`;
       if (sig !== this.lastPerkSignature) {
         this.lastPerkSignature = sig;
@@ -587,65 +839,88 @@ export class HudController {
       this.lastPerkSignature = '';
     }
 
-    // End summary screen
+    // End summary screen (rendered once on entry, not every frame!)
     if (screen === 'victory' || screen === 'game_over') {
       const t = sim.telemetry;
-      const isQuest = sim.mode === 'quest' && sim.questDef !== null;
-      if (isQuest && sim.questDef) {
-        this.endTitle.textContent =
-          screen === 'victory'
-            ? `QUEST ${sim.questDef.id} CLEARED!`
-            : `QUEST ${sim.questDef.id} FAILED`;
-      } else {
-        this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
-      }
-      this.endTitle.className = `end-title ${screen === 'victory' ? 'win' : 'lose'}`;
-      this.endContinueBtn.classList.toggle('hidden', screen !== 'victory' || sim.mode !== 'campaign');
-      this.nextQuestBtn.classList.toggle(
-        'hidden',
-        !(isQuest && screen === 'victory' && Boolean(this.lastQuestResult?.nextQuestId))
-      );
-      this.questSelectBtn.classList.toggle('hidden', !isQuest);
-      this.newRecordEl.classList.toggle('hidden', !this.isNewBest);
-
-      // Quest unlock callout banner
-      let unlockMsg = '';
-      if (isQuest && screen === 'victory' && sim.questDef) {
-        const res = this.lastQuestResult;
-        if (res?.newlyUnlockedWeapon) {
-          unlockMsg = `UNLOCKED WEAPON: ${WEAPON_DEFS[res.newlyUnlockedWeapon].name.toUpperCase()}!`;
-        } else if (res?.newlyUnlockedPerk) {
-          unlockMsg = `UNLOCKED PERK: ${PERK_DEFS[res.newlyUnlockedPerk].name.toUpperCase()}!`;
-        } else if (sim.questDef.unlockWeapon) {
-          unlockMsg = `REWARD OWNED: ${WEAPON_DEFS[sim.questDef.unlockWeapon].name.toUpperCase()}`;
-        } else if (sim.questDef.unlockPerk) {
-          unlockMsg = `REWARD OWNED: ${PERK_DEFS[sim.questDef.unlockPerk].name.toUpperCase()}`;
+      const endSig = `${screen}|${sim.mode}|${sim.questDef?.id ?? ''}|${t.score}|${t.kills}|${this.isNewBest}|${this.lastQuestResult?.nextQuestId ?? ''}`;
+      if (endSig !== this.lastEndSignature) {
+        this.lastEndSignature = endSig;
+        const isQuest = sim.mode === 'quest' && sim.questDef !== null;
+        if (isQuest && sim.questDef) {
+          this.endTitle.textContent =
+            screen === 'victory'
+              ? `QUEST ${sim.questDef.id} CLEARED!`
+              : `QUEST ${sim.questDef.id} FAILED`;
+        } else {
+          this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
         }
-      }
-      this.questUnlockBannerEl.classList.toggle('hidden', !unlockMsg);
-      this.questUnlockBannerEl.textContent = unlockMsg;
+        this.endTitle.className = `end-title ${screen === 'victory' ? 'win' : 'lose'}`;
+        this.endContinueBtn.classList.toggle('hidden', screen !== 'victory' || sim.mode !== 'campaign');
+        this.nextQuestBtn.classList.toggle(
+          'hidden',
+          !(isQuest && screen === 'victory' && Boolean(this.lastQuestResult?.nextQuestId))
+        );
+        this.questSelectBtn.classList.toggle('hidden', !isQuest);
+        this.newRecordEl.classList.toggle('hidden', !this.isNewBest);
 
-      const topPerkCount = Object.values(t.perksPicked).reduce((a, b) => a + (b ?? 0), 0);
-      if (isQuest) {
-        const finalTime = t.questFinalTime ?? t.duration;
-        const bonus = t.questTimeBonus ?? 0;
-        this.endStats.innerHTML = `
-          <div class="stat-box"><span>FINAL TIME</span><strong>${formatTime(finalTime)}</strong></div>
-          <div class="stat-box"><span>TIME BONUS</span><strong>-${bonus.toFixed(1)}s</strong></div>
-          <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
-          <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
-          <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
-          <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
-        `;
-      } else {
-        this.endStats.innerHTML = `
-          <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
-          <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
-          <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
-          <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
-          <div class="stat-box"><span>COMBOS</span><strong>${t.combos}</strong></div>
-          <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
-        `;
+        let unlockMsg = '';
+        if (isQuest && screen === 'victory' && sim.questDef) {
+          const res = this.lastQuestResult;
+          if (res?.newlyUnlockedWeapon) {
+            unlockMsg = `UNLOCKED WEAPON: ${WEAPON_DEFS[res.newlyUnlockedWeapon].name.toUpperCase()}!`;
+          } else if (res?.newlyUnlockedPerk) {
+            unlockMsg = `UNLOCKED PERK: ${PERK_DEFS[res.newlyUnlockedPerk].name.toUpperCase()}!`;
+          } else if (sim.questDef.unlockWeapon) {
+            unlockMsg = `REWARD OWNED: ${WEAPON_DEFS[sim.questDef.unlockWeapon].name.toUpperCase()}`;
+          } else if (sim.questDef.unlockPerk) {
+            unlockMsg = `REWARD OWNED: ${PERK_DEFS[sim.questDef.unlockPerk].name.toUpperCase()}`;
+          }
+        }
+        this.questUnlockBannerEl.classList.toggle('hidden', !unlockMsg);
+        this.questUnlockBannerEl.textContent = unlockMsg;
+
+        let topPerkCount = 0;
+        for (const k in t.perksPicked) {
+          topPerkCount += t.perksPicked[k as PerkId] ?? 0;
+        }
+        if (isQuest) {
+          const finalTime = t.questFinalTime ?? t.duration;
+          const bonus = t.questTimeBonus ?? 0;
+          this.endStats.innerHTML = `
+            <div class="stat-box"><span>FINAL TIME</span><strong>${formatTime(finalTime)}</strong></div>
+            <div class="stat-box"><span>TIME BONUS</span><strong>-${bonus.toFixed(1)}s</strong></div>
+            <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
+            <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
+            <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
+            <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
+          `;
+        } else {
+          this.endStats.innerHTML = `
+            <div class="stat-box"><span>SCORE</span><strong>${t.score.toLocaleString()}</strong></div>
+            <div class="stat-box"><span>SECTOR</span><strong>${t.maxLevel}</strong></div>
+            <div class="stat-box"><span>KILLS</span><strong>${t.kills}</strong></div>
+            <div class="stat-box"><span>RESCUES</span><strong>${t.rescues}</strong></div>
+            <div class="stat-box"><span>COMBOS</span><strong>${t.combos}</strong></div>
+            <div class="stat-box"><span>PERKS</span><strong>${topPerkCount}</strong></div>
+          `;
+        }
+        this.menuVersion++;
+      }
+    }
+  }
+
+  private updateBuffNode(idx: number, timer: number): void {
+    const node = this.buffNodes[idx]!;
+    const vis = timer > 0;
+    if (vis !== node.visible) {
+      node.visible = vis;
+      node.el.classList.toggle('hidden', !vis);
+    }
+    if (vis) {
+      const txt = `${node.prefix} ${timer.toFixed(1)}s`;
+      if (txt !== node.lastText) {
+        node.lastText = txt;
+        node.el.textContent = txt;
       }
     }
   }
@@ -678,79 +953,115 @@ export class HudController {
   }
 
   private renderOwnedPerks(sim: GameSim): void {
-    const entries = (Object.entries(sim.player.perks) as Array<[PerkId, number]>).filter(
-      ([, count]) => count > 0
-    );
-    const sig = entries.map(([id, c]) => `${id}:${c}`).join('|');
-    if (sig === this.lastOwnedPerksSignature) return;
-    this.lastOwnedPerksSignature = sig;
+    const perks = sim.player.perks;
+    let keyCount = 0;
+    let total = 0;
+    for (const k in perks) {
+      const c = perks[k as PerkId] ?? 0;
+      if (c > 0) {
+        keyCount++;
+        total += c;
+      }
+    }
+    if (keyCount === this.lastOwnedPerksKeyCount && total === this.lastOwnedPerksTotal) return;
+    this.lastOwnedPerksKeyCount = keyCount;
+    this.lastOwnedPerksTotal = total;
 
-    if (entries.length === 0) {
+    if (keyCount === 0) {
       this.perksRowEl.innerHTML = '';
       this.pausePerksEl.classList.add('hidden');
       this.pausePerksEl.innerHTML = '';
       return;
     }
 
-    const pills = entries
-      .map(([id, count]) => {
-        const def = PERK_DEFS[id];
-        const stack = count > 1 ? ` ×${count}` : '';
-        return `<span class="perk-pill" style="--pcol:${def.color}" title="${def.description}">${def.name}${stack}</span>`;
-      })
-      .join('');
-
-    this.perksRowEl.innerHTML = pills;
+    const pills: string[] = [];
+    for (const k in perks) {
+      const id = k as PerkId;
+      const count = perks[id] ?? 0;
+      if (count <= 0) continue;
+      const def = PERK_DEFS[id];
+      const stack = count > 1 ? ` ×${count}` : '';
+      pills.push(`<span class="perk-pill" style="--pcol:${def.color}" title="${def.description}">${def.name}${stack}</span>`);
+    }
+    const html = pills.join('');
+    this.perksRowEl.innerHTML = html;
     this.pausePerksEl.classList.remove('hidden');
-    this.pausePerksEl.innerHTML = `<div class="pause-perks-title">ACTIVE PERKS (${entries.reduce((a, [, c]) => a + c, 0)})</div><div class="pause-perk-list">${pills}</div>`;
+    this.pausePerksEl.innerHTML = `<div class="pause-perks-title">ACTIVE PERKS (${total})</div><div class="pause-perk-list">${html}</div>`;
   }
 
   private renderWeaponSlots(sim: GameSim, activeDevice: InputDevice): void {
     const p = sim.player;
-    const sig =
-      `${p.activeSlot}|${activeDevice}|` +
-      p.slots
-        .map((s) => (s ? `${s.weaponId}:${s.clip}/${s.maxClip}:${s.reloadTimer > 0 ? Math.round(s.reloadTimer * 20) : 0}` : 'empty'))
-        .join('|');
-    if (sig === this.lastSlotsSignature) return;
-    this.lastSlotsSignature = sig;
-
-    const parts: string[] = [];
     for (let i = 0; i < MAX_SLOTS; i++) {
+      const view = this.slotViews[i]!;
       const slot = p.slots[i];
       const active = i === p.activeSlot;
       const keyLabel = activeDevice === 'gamepad' ? `SLOT ${i + 1}` : activeDevice === 'touch' ? '' : `${i + 1}`;
+
       if (!slot) {
-        parts.push(`<div class="w-slot empty"><span class="w-key">${keyLabel}</span><span class="w-empty">EMPTY</span></div>`);
+        const sig = `empty|${keyLabel}`;
+        if (view.lastSig !== sig) {
+          view.lastSig = sig;
+          view.lastActive = false;
+          view.btn.className = 'w-slot empty';
+          view.btn.disabled = true;
+          view.keyEl.textContent = keyLabel;
+          view.tagEl.classList.add('hidden');
+          view.emptyEl.classList.remove('hidden');
+          view.nameEl.classList.add('hidden');
+          view.ammoBarEl.classList.add('hidden');
+          view.ammoTextEl.classList.add('hidden');
+        }
         continue;
       }
-      const def = WEAPON_DEFS[slot.weaponId];
-      const dtDef = DAMAGE_TYPE_DEFS[def.damageType];
-      const ammoPct =
-        slot.reloadTimer > 0
-          ? (1 - slot.reloadTimer / Math.max(0.01, slot.reloadDuration)) * 100
-          : (slot.clip / Math.max(1, slot.maxClip)) * 100;
-      const ammoText = slot.reloadTimer > 0 ? 'RELOAD...' : `${slot.clip}/${slot.maxClip}`;
 
-      parts.push(`
-        <button type="button" class="w-slot ${active ? 'active' : ''}" data-slot="${i}" style="--wcol: ${def.color}">
-          <div class="w-top">
-            <span class="w-key">${keyLabel}</span>
-            <span class="w-tag" style="background:${dtDef.color}">${dtDef.shortLabel}</span>
-          </div>
-          <div class="w-name">${def.shortName}</div>
-          <div class="w-ammo-bar"><div class="w-ammo-fill ${slot.reloadTimer > 0 ? 'reloading' : ''}" style="width:${ammoPct}%; background:${slot.reloadTimer > 0 ? '#ffe875' : def.color}"></div></div>
-          <div class="w-ammo-text">${ammoText}</div>
-        </button>
-      `);
+      const def = WEAPON_DEFS[slot.weaponId];
+      const sig = `${slot.weaponId}|${keyLabel}`;
+      if (view.lastSig !== sig) {
+        view.lastSig = sig;
+        const dtDef = DAMAGE_TYPE_DEFS[def.damageType];
+        view.btn.disabled = false;
+        view.btn.style.setProperty('--wcol', def.color);
+        view.keyEl.textContent = keyLabel;
+        view.tagEl.style.background = dtDef.color;
+        view.tagEl.textContent = dtDef.shortLabel;
+        view.tagEl.classList.remove('hidden');
+        view.emptyEl.classList.add('hidden');
+        view.nameEl.textContent = def.shortName;
+        view.nameEl.classList.remove('hidden');
+        view.ammoBarEl.classList.remove('hidden');
+        view.ammoTextEl.classList.remove('hidden');
+        view.lastReloading = false;
+        view.ammoFillEl.classList.remove('reloading');
+        view.ammoFillEl.style.background = def.color;
+        view.btn.className = active ? 'w-slot active' : 'w-slot';
+        view.lastActive = active;
+      } else if (view.lastActive !== active) {
+        view.lastActive = active;
+        view.btn.classList.toggle('active', active);
+      }
+
+      const reloading = slot.reloadTimer > 0;
+      if (view.lastReloading !== reloading) {
+        view.lastReloading = reloading;
+        view.ammoFillEl.classList.toggle('reloading', reloading);
+        view.ammoFillEl.style.background = reloading ? '#ffe875' : def.color;
+      }
+
+      const ratio = reloading
+        ? Math.max(0, Math.min(1, 1 - slot.reloadTimer / Math.max(0.01, slot.reloadDuration)))
+        : Math.max(0, Math.min(1, slot.clip / Math.max(1, slot.maxClip)));
+      const scaleStr = `scaleX(${ratio.toFixed(3)})`;
+      if (view.lastScale !== scaleStr) {
+        view.lastScale = scaleStr;
+        view.ammoFillEl.style.transform = scaleStr;
+      }
+
+      const ammoText = reloading ? 'RELOAD...' : `${slot.clip}/${slot.maxClip}`;
+      if (view.lastAmmoText !== ammoText) {
+        view.lastAmmoText = ammoText;
+        view.ammoTextEl.textContent = ammoText;
+      }
     }
-    this.slotsEl.innerHTML = parts.join('');
-    this.slotsEl.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((btn) => {
-      btn.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        this.cb.onSelectWeaponSlot(Number(btn.dataset.slot));
-      });
-    });
   }
 
   private renderPerkCards(choices: PerkId[], activeDevice: InputDevice): void {
@@ -773,5 +1084,6 @@ export class HudController {
     this.perkGrid.querySelectorAll<HTMLButtonElement>('[data-perk-idx]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectPerk(Number(btn.dataset.perkIdx)));
     });
+    this.menuVersion++;
   }
 }

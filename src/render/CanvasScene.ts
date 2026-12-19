@@ -45,11 +45,23 @@ export interface ShockwaveUniform {
   strength: number;
 }
 
-function hexToRgb01(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean, 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+const hexRgbCache = new Map<string, readonly [number, number, number]>();
+function hexToRgb01(hex: string): readonly [number, number, number] {
+  let cached = hexRgbCache.get(hex);
+  if (!cached) {
+    const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
+    const n = parseInt(clean, 16);
+    cached = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    hexRgbCache.set(hex, cached);
+  }
+  return cached;
 }
+
+const TELEGRAPH_DASH: number[] = [4, 3];
+const MAX_PARTICLES = 260;
+const MAX_TEXTS = 40;
+const MAX_LIGHTS = 16;
+const MAX_SHOCKWAVES = 8;
 
 /**
  * Renders the game world at crisp retro pixel resolution onto dual offscreen canvases:
@@ -65,7 +77,28 @@ export class CanvasScene {
   public readonly terrain = new TerrainLayer();
 
   private particles: Particle[] = [];
+  private particleCursor = 0;
   private texts: FloatingText[] = [];
+  private readonly fontCache = new Map<number, string>();
+  private readonly lightsPool: PointLight[] = Array.from({ length: MAX_LIGHTS }, () => ({
+    uvX: 0,
+    uvY: 0,
+    radius: 0,
+    intensity: 0,
+    r: 0,
+    g: 0,
+    b: 0,
+  }));
+  private readonly shockwavesPool: ShockwaveUniform[] = Array.from({ length: MAX_SHOCKWAVES }, () => ({
+    uvX: 0,
+    uvY: 0,
+    radius: 0,
+    strength: 0,
+  }));
+  private lightCount = 0;
+  private shockwaveCount = 0;
+  private originX = 0;
+  private originY = 0;
   private camX = WORLD_W * 0.5;
   private camY = WORLD_H * 0.5;
   private shake = 0;
@@ -73,6 +106,7 @@ export class CanvasScene {
   private recoilY = 0;
   public damageFlash = 0;
   public hitstopTimer = 0;
+  private hitstopCooldown = 0;
 
   public viewW = 480;
   public viewH = 270;
@@ -107,8 +141,69 @@ export class CanvasScene {
 
   public resetForNewLevel(themeIndex: number): void {
     this.terrain.reset(themeIndex);
-    this.particles = [];
-    this.texts = [];
+    this.particles.length = 0;
+    this.particleCursor = 0;
+    this.texts.length = 0;
+  }
+
+  private pushText(
+    x: number,
+    y: number,
+    vy: number,
+    text: string,
+    color: string,
+    life: number,
+    scale: number
+  ): void {
+    if (this.texts.length >= MAX_TEXTS) {
+      this.texts.shift();
+    }
+    this.texts.push({ x, y, vy, text, color, life, maxLife: life, scale });
+  }
+
+  private toScreenX(wx: number): number {
+    return Math.round((wx - this.originX) * this.worldScale);
+  }
+
+  private toScreenY(wy: number): number {
+    return Math.round((wy - this.originY) * this.worldScale);
+  }
+
+  private addLight(wx: number, wy: number, radiusWorld: number, hex: string, intensity: number): void {
+    if (this.lightCount >= MAX_LIGHTS) return;
+    const vw = this.viewW / this.worldScale;
+    const vh = this.viewH / this.worldScale;
+    const uvX = (wx - this.originX) / vw;
+    const uvY = 1 - (wy - this.originY) / vh;
+    if (uvX < -0.25 || uvX > 1.25 || uvY < -0.25 || uvY > 1.25) return;
+    const rgb = hexToRgb01(hex);
+    const slot = this.lightsPool[this.lightCount++]!;
+    slot.uvX = uvX;
+    slot.uvY = uvY;
+    slot.radius = radiusWorld / vh;
+    slot.intensity = intensity;
+    slot.r = rgb[0];
+    slot.g = rgb[1];
+    slot.b = rgb[2];
+  }
+
+  private drawArcPath(
+    ctx: CanvasRenderingContext2D,
+    points: Array<{ x: number; y: number }>,
+    color: string,
+    width: number,
+    fade: number
+  ): void {
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(this.toScreenX(points[0]!.x), this.toScreenY(points[0]!.y));
+    for (let k = 1; k < points.length; k++) {
+      ctx.lineTo(this.toScreenX(points[k]!.x), this.toScreenY(points[k]!.y));
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   public worldViewWidth(): number {
@@ -148,18 +243,17 @@ export class CanvasScene {
         }
         case 'hit': {
           const col = DAMAGE_TYPE_DEFS[ev.damageType].color;
-          this.spawnBurst(ev.x, ev.y, 3, col, 110, 0.2, ev.isCrit);
+          this.spawnBurst(ev.x, ev.y, ev.isDot ? 1 : 3, col, ev.isDot ? 65 : 110, ev.isDot ? 0.16 : 0.2, ev.isCrit);
           if (ev.isCrit || ev.amount >= 30) {
-            this.texts.push({
-              x: ev.x + (Math.random() - 0.5) * 14,
-              y: ev.y - 10,
-              vy: -42,
-              text: ev.isCrit ? `${ev.amount}!` : `${ev.amount}`,
-              color: ev.isCrit ? '#ffe875' : '#f8fafc',
-              life: 0.48,
-              maxLife: 0.48,
-              scale: ev.isCrit ? 1.2 : 0.9,
-            });
+            this.pushText(
+              ev.x + (Math.random() - 0.5) * 14,
+              ev.y - 10,
+              -42,
+              ev.isCrit ? `${ev.amount}!` : `${ev.amount}`,
+              ev.isCrit ? '#ffe875' : '#f8fafc',
+              0.48,
+              ev.isCrit ? 1.2 : 0.9
+            );
           }
           break;
         }
@@ -171,22 +265,15 @@ export class CanvasScene {
           this.shake = Math.min(18, this.shake + (ev.isBoss ? 15 : 2.2));
           if (ev.isBoss) {
             this.hitstopTimer = 0.14;
-          } else if (ev.radius >= 19) {
+            this.hitstopCooldown = 0.35;
+          } else if (ev.radius >= 19 && this.hitstopCooldown <= 0) {
             this.hitstopTimer = 0.035;
+            this.hitstopCooldown = 0.28;
           }
           break;
         }
         case 'combo': {
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 18,
-            vy: -36,
-            text: ev.label,
-            color: ev.color,
-            life: 0.95,
-            maxLife: 0.95,
-            scale: 1.25,
-          });
+          this.pushText(ev.x, ev.y - 18, -36, ev.label, ev.color, 0.95, 1.25);
           this.spawnBurst(ev.x, ev.y, 14, ev.color, 180, 0.42, true);
           this.shake = Math.min(16, this.shake + 4.5);
           break;
@@ -204,72 +291,43 @@ export class CanvasScene {
         }
         case 'rescue': {
           this.spawnBurst(ev.x, ev.y, 16, ev.kind === 'llama' ? '#ff2a6d' : '#4ade80', 130, 0.45, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 16,
-            vy: -40,
-            text: `${ev.kind === 'llama' ? 'LLAMA!' : 'SAVED!'} +${ev.points}`,
-            color: ev.kind === 'llama' ? '#ff79c6' : '#80ed99',
-            life: 1.05,
-            maxLife: 1.05,
-            scale: 1.15,
-          });
+          this.pushText(
+            ev.x,
+            ev.y - 16,
+            -40,
+            `${ev.kind === 'llama' ? 'LLAMA!' : 'SAVED!'} +${ev.points}`,
+            ev.kind === 'llama' ? '#ff79c6' : '#80ed99',
+            1.05,
+            1.15
+          );
           break;
         }
         case 'abduct_start': {
           this.spawnBurst(ev.x, ev.y, 10, ev.byBrain ? '#e879f9' : '#ff4d6d', 95, 0.35, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 20,
-            vy: -32,
-            text: ev.byBrain ? 'CAPTURED!' : 'GRABBED!',
-            color: ev.byBrain ? '#f0abfc' : '#ff4d6d',
-            life: 0.9,
-            maxLife: 0.9,
-            scale: 1.05,
-          });
+          this.pushText(
+            ev.x,
+            ev.y - 20,
+            -32,
+            ev.byBrain ? 'CAPTURED!' : 'GRABBED!',
+            ev.byBrain ? '#f0abfc' : '#ff4d6d',
+            0.9,
+            1.05
+          );
           break;
         }
         case 'abduct_freed': {
           this.spawnBurst(ev.x, ev.y, 12, '#22f3ff', 110, 0.35, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 18,
-            vy: -36,
-            text: 'FREED!',
-            color: '#22f3ff',
-            life: 0.9,
-            maxLife: 0.9,
-            scale: 1.1,
-          });
+          this.pushText(ev.x, ev.y - 18, -36, 'FREED!', '#22f3ff', 0.9, 1.1);
           break;
         }
         case 'abduct_lost': {
           this.spawnBurst(ev.x, ev.y, 14, '#ff2a6d', 120, 0.42, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 18,
-            vy: -34,
-            text: 'ABDUCTED!',
-            color: '#ff2a6d',
-            life: 1.05,
-            maxLife: 1.05,
-            scale: 1.15,
-          });
+          this.pushText(ev.x, ev.y - 18, -34, 'ABDUCTED!', '#ff2a6d', 1.05, 1.15);
           break;
         }
         case 'convert': {
           this.spawnBurst(ev.x, ev.y, 18, '#ff1e56', 145, 0.48, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 18,
-            vy: -36,
-            text: 'MUTATED!',
-            color: '#ff1e56',
-            life: 1.05,
-            maxLife: 1.05,
-            scale: 1.2,
-          });
+          this.pushText(ev.x, ev.y - 18, -36, 'MUTATED!', '#ff1e56', 1.05, 1.2);
           break;
         }
         case 'shatter': {
@@ -279,43 +337,16 @@ export class CanvasScene {
         }
         case 'energizer_eat': {
           this.spawnBurst(ev.x, ev.y, 14, '#ffe875', 145, 0.38, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 14,
-            vy: -36,
-            text: `CHOMP! +${ev.points}`,
-            color: '#ffe875',
-            life: 0.85,
-            maxLife: 0.85,
-            scale: 1.1,
-          });
+          this.pushText(ev.x, ev.y - 14, -36, `CHOMP! +${ev.points}`, '#ffe875', 0.85, 1.1);
           break;
         }
         case 'shrink_pop': {
           this.spawnBurst(ev.x, ev.y, 12, '#c084fc', 135, 0.36, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 14,
-            vy: -42,
-            text: 'SHRUNK!',
-            color: '#d8b4fe',
-            life: 0.85,
-            maxLife: 0.85,
-            scale: 1.0,
-          });
+          this.pushText(ev.x, ev.y - 14, -42, 'SHRUNK!', '#d8b4fe', 0.85, 1.0);
           break;
         }
         case 'pickup': {
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 14,
-            vy: -38,
-            text: ev.label,
-            color: ev.color,
-            life: 0.85,
-            maxLife: 0.85,
-            scale: 1.05,
-          });
+          this.pushText(ev.x, ev.y - 14, -38, ev.label, ev.color, 0.85, 1.05);
           this.spawnBurst(ev.x, ev.y, 8, ev.color, 95, 0.3, true);
           break;
         }
@@ -332,16 +363,7 @@ export class CanvasScene {
         }
         case 'level_up': {
           this.spawnBurst(ev.x, ev.y, 20, '#ffe875', 165, 0.55, true);
-          this.texts.push({
-            x: ev.x,
-            y: ev.y - 24,
-            vy: -34,
-            text: `LEVEL ${ev.level}!`,
-            color: '#ffe875',
-            life: 1.2,
-            maxLife: 1.2,
-            scale: 1.35,
-          });
+          this.pushText(ev.x, ev.y - 24, -34, `LEVEL ${ev.level}!`, '#ffe875', 1.2, 1.35);
           break;
         }
         default:
@@ -360,25 +382,41 @@ export class CanvasScene {
     glow: boolean
   ): void {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= 260) this.particles.shift();
       const a = Math.random() * Math.PI * 2;
       const spd = speed * (0.25 + Math.random() * 0.85);
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        size: Math.random() > 0.5 ? 3 : 2,
-        color,
-        life: life * (0.55 + Math.random() * 0.55),
-        maxLife: life,
-        glow,
-      });
+      const ptLife = life * (0.55 + Math.random() * 0.55);
+      const ptSize = Math.random() > 0.5 ? 3 : 2;
+      if (this.particles.length >= MAX_PARTICLES) {
+        const pt = this.particles[this.particleCursor]!;
+        pt.x = x;
+        pt.y = y;
+        pt.vx = Math.cos(a) * spd;
+        pt.vy = Math.sin(a) * spd;
+        pt.size = ptSize;
+        pt.color = color;
+        pt.life = ptLife;
+        pt.maxLife = life;
+        pt.glow = glow;
+        this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      } else {
+        this.particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          size: ptSize,
+          color,
+          life: ptLife,
+          maxLife: life,
+          glow,
+        });
+      }
     }
   }
 
   public updateEffects(dt: number, sim: GameSim): void {
     if (this.hitstopTimer > 0) this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+    if (this.hitstopCooldown > 0) this.hitstopCooldown = Math.max(0, this.hitstopCooldown - dt);
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 3.4);
     this.shake = Math.max(0, this.shake - dt * 28);
     this.recoilX *= Math.pow(0.001, dt);
@@ -402,15 +440,21 @@ export class CanvasScene {
     this.camX += (targetX - this.camX) * blend;
     this.camY += (targetY - this.camY) * blend;
 
-    // Particles
+    // Particles (swap-and-pop O(1) removal)
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i]!;
       pt.life -= dt;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vx *= Math.pow(0.08, dt);
-      pt.vy *= Math.pow(0.08, dt);
-      if (pt.life <= 0) this.particles.splice(i, 1);
+      const drag = Math.pow(0.08, dt);
+      pt.vx *= drag;
+      pt.vy *= drag;
+      if (pt.life <= 0) {
+        const last = this.particles.length - 1;
+        if (i !== last) this.particles[i] = this.particles[last]!;
+        this.particles.pop();
+        if (this.particleCursor >= this.particles.length) this.particleCursor = 0;
+      }
     }
 
     // Floating combat texts
@@ -426,8 +470,14 @@ export class CanvasScene {
   public render(
     sim: GameSim,
     showReticle: boolean,
-    activeDevice: InputDevice = 'kbm'
-  ): { lights: PointLight[]; shockwaves: ShockwaveUniform[] } {
+    activeDevice: InputDevice = 'kbm',
+    alpha = 1
+  ): {
+    lights: PointLight[];
+    lightCount: number;
+    shockwaves: ShockwaveUniform[];
+    shockwaveCount: number;
+  } {
     const sCtx = this.sCtx;
     const eCtx = this.eCtx;
     const w = this.viewW;
@@ -441,11 +491,12 @@ export class CanvasScene {
 
     const sx = (Math.random() - 0.5) * this.shake * 1.4 + this.recoilX;
     const sy = (Math.random() - 0.5) * this.shake * 1.4 + this.recoilY;
-    const originX = this.camX + sx - w / (2 * scale);
-    const originY = this.camY + sy - h / (2 * scale);
-
-    const toScreenX = (wx: number): number => Math.round((wx - originX) * scale);
-    const toScreenY = (wy: number): number => Math.round((wy - originY) * scale);
+    this.originX = this.camX + sx - w / (2 * scale);
+    this.originY = this.camY + sy - h / (2 * scale);
+    const originX = this.originX;
+    const originY = this.originY;
+    this.lightCount = 0;
+    this.shockwaveCount = 0;
 
     // 1. Draw persistent terrain floor with carnage decals
     sCtx.drawImage(
@@ -460,20 +511,10 @@ export class CanvasScene {
       h
     );
 
-    const lights: PointLight[] = [];
-    const addLight = (wx: number, wy: number, radiusWorld: number, hex: string, intensity: number): void => {
-      if (lights.length >= 16) return;
-      const uvX = (wx - originX) / (w / scale);
-      const uvY = 1 - (wy - originY) / (h / scale);
-      if (uvX < -0.25 || uvX > 1.25 || uvY < -0.25 || uvY > 1.25) return;
-      const [r, g, b] = hexToRgb01(hex);
-      lights.push({ uvX, uvY, radius: radiusWorld / (h / scale), intensity, r, g, b });
-    };
-
     // 2. Ground hazard zones (fire, acid, poison, chrono time-slow bubble)
     for (const hz of sim.hazards) {
-      const px = toScreenX(hz.x);
-      const py = toScreenY(hz.y);
+      const px = this.toScreenX(hz.x);
+      const py = this.toScreenY(hz.y);
       const pr = Math.max(4, Math.round(hz.radius * scale));
       const fade = Math.min(1, hz.life / Math.min(1.0, hz.maxLife));
       const pulse = 0.88 + 0.12 * Math.sin(sim.time * 10 + hz.id);
@@ -508,14 +549,14 @@ export class CanvasScene {
       eCtx.stroke();
       eCtx.restore();
 
-      addLight(hz.x, hz.y, hz.radius * 1.45, col, 0.5 * fade);
+      this.addLight(hz.x, hz.y, hz.radius * 1.45, col, 0.5 * fade);
     }
 
     // 3. Pickups (XP gems, powerup orbs, weapon crates with elemental glow)
     for (const pk of sim.pickups) {
       const bob = Math.sin(pk.bobPhase) * 2.2;
-      const px = toScreenX(pk.x);
-      const py = toScreenY(pk.y + bob);
+      const px = this.toScreenX(pk.x);
+      const py = this.toScreenY(pk.y + bob);
 
       if (pk.kind === 'xp') {
         sCtx.fillStyle = '#38bdf8';
@@ -554,14 +595,16 @@ export class CanvasScene {
         sCtx.fillStyle = drawCol;
         sCtx.fillText(def.shortName, px, py - 10);
 
-        addLight(pk.x, pk.y, 75, drawCol, isVolatile ? 1.1 : 0.45);
+        this.addLight(pk.x, pk.y, 75, drawCol, isVolatile ? 1.1 : 0.45);
       }
     }
 
     // 4. Rescuable humans & cyber-llamas
     for (const s of sim.survivors) {
-      const px = toScreenX(s.x);
-      const py = toScreenY(s.y);
+      const swx = s.prevX + (s.x - s.prevX) * alpha;
+      const swy = s.prevY + (s.y - s.prevY) * alpha;
+      const px = this.toScreenX(swx);
+      const py = this.toScreenY(swy);
       const frame = Math.floor(s.animPhase) & 1;
       const sp = s.kind === 'llama' ? this.sprites.llamaFrames[frame]! : this.sprites.humanFrames[frame]!;
       const dw = sp.w * 1.45;
@@ -584,8 +627,8 @@ export class CanvasScene {
         const ringCol = isBrain ? '#e879f9' : '#ff2a6d';
 
         if (carrier) {
-          const cx = toScreenX(carrier.x);
-          const cy = toScreenY(carrier.y);
+          const cx = this.toScreenX(carrier.prevX + (carrier.x - carrier.prevX) * alpha);
+          const cy = this.toScreenY(carrier.prevY + (carrier.y - carrier.prevY) * alpha);
           eCtx.strokeStyle = ringCol;
           eCtx.lineWidth = 1.5;
           eCtx.beginPath();
@@ -608,25 +651,27 @@ export class CanvasScene {
           sCtx.fillStyle = '#ffe875';
           sCtx.fillText('HELP!', px, py - 13);
         }
-        addLight(s.x, s.y, 70, ringCol, 0.75);
+        this.addLight(swx, swy, 70, ringCol, 0.75);
       }
     }
 
     // 5. Enemies & Bosses (with status indicators + telegraph lines)
     for (const e of sim.enemies) {
-      const px = toScreenX(e.x);
-      const py = toScreenY(e.y);
+      const ewx = e.prevX + (e.x - e.prevX) * alpha;
+      const ewy = e.prevY + (e.y - e.prevY) * alpha;
+      const px = this.toScreenX(ewx);
+      const py = this.toScreenY(ewy);
       const isBoss = e.tags.includes('boss');
 
       // Dash/laser telegraph line
       if (e.telegraphTimer > 0) {
         const len = isBoss ? 220 : 120;
-        const tx = toScreenX(e.x + Math.cos(e.telegraphAngle) * len);
-        const ty = toScreenY(e.y + Math.sin(e.telegraphAngle) * len);
+        const tx = this.toScreenX(ewx + Math.cos(e.telegraphAngle) * len);
+        const ty = this.toScreenY(ewy + Math.sin(e.telegraphAngle) * len);
         sCtx.save();
         sCtx.strokeStyle = 'rgba(255, 42, 109, 0.85)';
         sCtx.lineWidth = 2;
-        sCtx.setLineDash([4, 3]);
+        sCtx.setLineDash(TELEGRAPH_DASH);
         sCtx.beginPath();
         sCtx.moveTo(px, py);
         sCtx.lineTo(tx, ty);
@@ -666,7 +711,7 @@ export class CanvasScene {
         eCtx.beginPath();
         eCtx.arc(px, py, e.radius * scale + 2, 0, Math.PI * 2);
         eCtx.stroke();
-        addLight(e.x, e.y, 95, vCol, 0.55);
+        this.addLight(e.x, e.y, 95, vCol, 0.55);
       }
 
       sCtx.drawImage(sprite.canvas, Math.round(px - dw / 2), Math.round(py - dh / 2), dw, dh);
@@ -751,14 +796,16 @@ export class CanvasScene {
       }
 
       if (isBoss) {
-        addLight(e.x, e.y, 160, e.type === 'boss_omegatron' ? '#ff6a1a' : '#ff2a6d', 0.75);
+        this.addLight(e.x, e.y, 160, e.type === 'boss_omegatron' ? '#ff6a1a' : '#ff2a6d', 0.75);
       }
     }
 
     // 6. Player sprite + active weapon barrel + shield + dash ghost
     const p = sim.player;
-    const ppx = toScreenX(p.x);
-    const ppy = toScreenY(p.y);
+    const pwx = p.prevX + (p.x - p.prevX) * alpha;
+    const pwy = p.prevY + (p.y - p.prevY) * alpha;
+    const ppx = this.toScreenX(pwx);
+    const ppy = this.toScreenY(pwy);
     if (p.dashTimer > 0) {
       sCtx.globalAlpha = 0.4;
       sCtx.drawImage(this.sprites.playerFlash.canvas, ppx - p.dashDirX * 8 - 9, ppy - p.dashDirY * 8 - 8, 18, 16);
@@ -863,8 +910,8 @@ export class CanvasScene {
       if (pk?.weaponId) {
         const label =
           activeDevice === 'gamepad' ? '[X] SWAP' : activeDevice === 'touch' ? 'SWAP' : '[E] SWAP';
-        const sx2 = toScreenX(pk.x);
-        const sy2 = toScreenY(pk.y - 26);
+        const sx2 = this.toScreenX(pk.x);
+        const sy2 = this.toScreenY(pk.y - 26);
         sCtx.font = 'bold 7px monospace';
         sCtx.textAlign = 'center';
         sCtx.fillStyle = '#07080f';
@@ -874,12 +921,15 @@ export class CanvasScene {
       }
     }
 
-    addLight(p.x, p.y, 130, p.overdriveTimer > 0 ? '#ffe875' : '#22f3ff', 0.42);
+    this.addLight(pwx, pwy, 130, p.overdriveTimer > 0 ? '#ffe875' : '#22f3ff', 0.42);
 
-    // 7. Projectiles (glowing core + crisp shape)
+    // 7. Projectiles (glowing core + crisp shape, interpolated for 120/144Hz monitors)
     for (const pr of sim.projectiles) {
-      const px = toScreenX(pr.x);
-      const py = toScreenY(pr.y);
+      if (pr.dead) continue;
+      const prx = pr.prevX + (pr.x - pr.prevX) * alpha;
+      const pry = pr.prevY + (pr.y - pr.prevY) * alpha;
+      const px = this.toScreenX(prx);
+      const py = this.toScreenY(pry);
       const rad = Math.max(2, Math.round(pr.size * scale * 0.95));
 
       if (pr.damageType === 'laser' && pr.owner === 'player') {
@@ -916,7 +966,7 @@ export class CanvasScene {
       }
 
       if (pr.empPulse || pr.isStormOrb || pr.explodeRadius) {
-        addLight(pr.x, pr.y, 95, pr.color, 0.72);
+        this.addLight(prx, pry, 95, pr.color, 0.72);
       }
       if (pr.homing) {
         const ang = Math.atan2(pr.vy, pr.vx);
@@ -932,10 +982,10 @@ export class CanvasScene {
     // 8. Rail beams
     for (const bm of sim.beams) {
       const fade = Math.max(0, bm.life / bm.maxLife);
-      const x1 = toScreenX(bm.x1);
-      const y1 = toScreenY(bm.y1);
-      const x2 = toScreenX(bm.x2);
-      const y2 = toScreenY(bm.y2);
+      const x1 = this.toScreenX(bm.x1);
+      const y1 = this.toScreenY(bm.y1);
+      const x2 = this.toScreenX(bm.x2);
+      const y2 = this.toScreenY(bm.y2);
 
       sCtx.save();
       sCtx.globalAlpha = fade;
@@ -962,30 +1012,17 @@ export class CanvasScene {
     for (const arc of sim.lightningArcs) {
       if (arc.points.length < 2) continue;
       const fade = Math.max(0, arc.life / arc.maxLife);
-      const drawArc = (ctx: CanvasRenderingContext2D, color: string, width: number): void => {
-        ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = width;
-        ctx.beginPath();
-        ctx.moveTo(toScreenX(arc.points[0]!.x), toScreenY(arc.points[0]!.y));
-        for (let k = 1; k < arc.points.length; k++) {
-          ctx.lineTo(toScreenX(arc.points[k]!.x), toScreenY(arc.points[k]!.y));
-        }
-        ctx.stroke();
-        ctx.restore();
-      };
-      drawArc(sCtx, '#e0f2fe', 1.5);
-      drawArc(eCtx, arc.color, 3);
+      this.drawArcPath(sCtx, arc.points, '#e0f2fe', 1.5, fade);
+      this.drawArcPath(eCtx, arc.points, arc.color, 3, fade);
       const mid = arc.points[Math.floor(arc.points.length / 2)]!;
-      addLight(mid.x, mid.y, 110, arc.color, 0.85 * fade);
+      this.addLight(mid.x, mid.y, 110, arc.color, 0.85 * fade);
     }
 
     // 10. Particles
     for (const pt of this.particles) {
       const fade = Math.max(0, pt.life / pt.maxLife);
-      const px = toScreenX(pt.x);
-      const py = toScreenY(pt.y);
+      const px = this.toScreenX(pt.x);
+      const py = this.toScreenY(pt.y);
       sCtx.globalAlpha = fade;
       sCtx.fillStyle = pt.color;
       sCtx.fillRect(px, py, pt.size, pt.size);
@@ -999,47 +1036,53 @@ export class CanvasScene {
     eCtx.globalAlpha = 1;
 
     // 11. Shockwave rings
-    const shockwaves: ShockwaveUniform[] = [];
     for (const sw of sim.shockwaves) {
       const fade = Math.max(0, sw.life / sw.maxLife);
-      const px = toScreenX(sw.x);
-      const py = toScreenY(sw.y);
+      const px = this.toScreenX(sw.x);
+      const py = this.toScreenY(sw.y);
       const pr = Math.max(2, sw.radius * scale);
 
-      eCtx.save();
       eCtx.globalAlpha = fade * 0.85;
       eCtx.strokeStyle = sw.color;
       eCtx.lineWidth = 2.5;
       eCtx.beginPath();
       eCtx.arc(px, py, pr, 0, Math.PI * 2);
       eCtx.stroke();
-      eCtx.restore();
 
-      if (shockwaves.length < 8) {
-        shockwaves.push({
-          uvX: (sw.x - originX) / (w / scale),
-          uvY: 1 - (sw.y - originY) / (h / scale),
-          radius: sw.radius / (h / scale),
-          strength: sw.strength * fade,
-        });
+      if (this.shockwaveCount < MAX_SHOCKWAVES) {
+        const slot = this.shockwavesPool[this.shockwaveCount++]!;
+        slot.uvX = (sw.x - originX) / (w / scale);
+        slot.uvY = 1 - (sw.y - originY) / (h / scale);
+        slot.radius = sw.radius / (h / scale);
+        slot.strength = sw.strength * fade;
       }
     }
+    eCtx.globalAlpha = 1;
 
-    // 12. Floating damage & synergy combo text
+    // 12. Floating damage & synergy combo text (cached font strings, zero save/restore churn)
     sCtx.textAlign = 'center';
+    let lastFontPx = -1;
     for (const ft of this.texts) {
       const fade = Math.max(0, ft.life / ft.maxLife);
-      sCtx.save();
+      const fontPx = Math.round(7 * ft.scale);
+      if (fontPx !== lastFontPx) {
+        lastFontPx = fontPx;
+        let f = this.fontCache.get(fontPx);
+        if (!f) {
+          f = `bold ${fontPx}px monospace`;
+          this.fontCache.set(fontPx, f);
+        }
+        sCtx.font = f;
+      }
       sCtx.globalAlpha = fade;
-      sCtx.font = `bold ${Math.round(7 * ft.scale)}px monospace`;
-      const fx = toScreenX(ft.x);
-      const fy = toScreenY(ft.y);
+      const fx = this.toScreenX(ft.x);
+      const fy = this.toScreenY(ft.y);
       sCtx.fillStyle = '#07080f';
       sCtx.fillText(ft.text, fx + 1, fy + 1);
       sCtx.fillStyle = ft.color;
       sCtx.fillText(ft.text, fx, fy);
-      sCtx.restore();
     }
+    sCtx.globalAlpha = 1;
 
     // 13. Aim reticle + dynamic accuracy bloom + Sharpshooter laser sight + reload arc
     if (showReticle && sim.phase === 'playing') {
@@ -1057,8 +1100,8 @@ export class CanvasScene {
           const r = e.radius + 4;
           if (perpSq <= r * r) bestT = proj;
         }
-        const lx = toScreenX(p.x + ax * bestT);
-        const ly = toScreenY(p.y + ay * bestT);
+        const lx = this.toScreenX(pwx + ax * bestT);
+        const ly = this.toScreenY(pwy + ay * bestT);
         sCtx.save();
         sCtx.globalAlpha = 0.55;
         sCtx.strokeStyle = '#ff2a6d';
@@ -1080,8 +1123,8 @@ export class CanvasScene {
         eCtx.restore();
       }
 
-      const rx = toScreenX(p.x + Math.cos(p.aimAngle) * 115);
-      const ry = toScreenY(p.y + Math.sin(p.aimAngle) * 115);
+      const rx = this.toScreenX(pwx + Math.cos(p.aimAngle) * 115);
+      const ry = this.toScreenY(pwy + Math.sin(p.aimAngle) * 115);
       const gap = 2 + Math.round(p.spreadBloom * 22);
       const tick = 3;
       sCtx.strokeStyle = wDef.color;
@@ -1107,7 +1150,12 @@ export class CanvasScene {
       }
     }
 
-    return { lights, shockwaves };
+    return {
+      lights: this.lightsPool,
+      lightCount: this.lightCount,
+      shockwaves: this.shockwavesPool,
+      shockwaveCount: this.shockwaveCount,
+    };
   }
 }
 

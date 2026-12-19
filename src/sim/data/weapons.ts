@@ -476,12 +476,13 @@ export function getUnlockedWeapons(
   level: number,
   allowedWeapons?: ReadonlySet<WeaponId>
 ): WeaponDef[] {
-  if (allowedWeapons) {
-    return ALL_WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter(
-      (w) => allowedWeapons.has(w.id) && w.dropWeight > 0
-    );
+  const out: WeaponDef[] = [];
+  for (let i = 0; i < ALL_WEAPON_IDS.length; i++) {
+    const w = WEAPON_DEFS[ALL_WEAPON_IDS[i]!];
+    if (w.dropWeight <= 0) continue;
+    if (allowedWeapons ? allowedWeapons.has(w.id) : w.unlockLevel <= level) {
+      out.push(w);
+    }
   }
-  return ALL_WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter(
-    (w) => w.unlockLevel <= level && w.dropWeight > 0
-  );
+  return out;
 }

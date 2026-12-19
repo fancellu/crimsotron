@@ -300,7 +300,22 @@ export class InputManager {
 
   private readGamepad(): Gamepad | undefined {
     const gps = navigator.getGamepads?.();
-    return gps ? [...gps].find((g): g is Gamepad => g !== null && g.connected) : undefined;
+    if (!gps) return undefined;
+    for (let i = 0; i < gps.length; i++) {
+      const g = gps[i];
+      if (g !== null && g !== undefined && g.connected) return g;
+    }
+    return undefined;
+  }
+
+  private syncPrevGamepadButtons(gp: Gamepad): void {
+    const len = gp.buttons.length;
+    if (this.prevGpButtons.length !== len) {
+      this.prevGpButtons.length = len;
+    }
+    for (let i = 0; i < len; i++) {
+      this.prevGpButtons[i] = gp.buttons[i]!.pressed;
+    }
   }
 
   /**
@@ -317,7 +332,7 @@ export class InputManager {
       this.callbacks.onUserGesture();
       this.setActiveDevice('gamepad');
     }
-    this.prevGpButtons = gp.buttons.map((b) => b.pressed);
+    this.syncPrevGamepadButtons(gp);
     return shouldPause ? 'pause' : 'none';
   }
 
@@ -392,7 +407,7 @@ export class InputManager {
       if (justPressed(0)) out.confirm = true; // A
       if (justPressed(1) || justPressed(9)) out.cancel = true; // B / Start
 
-      this.prevGpButtons = gp.buttons.map((b) => b.pressed);
+      this.syncPrevGamepadButtons(gp);
     }
 
     return out;
@@ -487,7 +502,7 @@ export class InputManager {
       if (justPressed(8) && this.postMenuGrace <= 0) out.openPerkMenu = true; // Select / View / Back
       if (justPressed(9)) this.callbacks.onPauseToggle(); // Start
 
-      this.prevGpButtons = gp.buttons.map((b) => b.pressed);
+      this.syncPrevGamepadButtons(gp);
     }
 
     // 3. Touch dual-stick overlay

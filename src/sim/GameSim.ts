@@ -40,10 +40,14 @@ import {
 export const ARENA_MARGIN = 26;
 const MAX_ENEMIES = 120;
 const MAX_PROJECTILES = 360;
+const MAX_PROJECTILE_POOL = 400;
 const MAX_HAZARDS = 40;
 const MAX_PICKUPS = 90;
 const DROP_GRACE_SECONDS = 0.65;
 const LEVEL_CLEAR_DURATION = 2.4;
+const GRID_CELL = 64;
+const GRID_COLS = Math.ceil(WORLD_W / GRID_CELL);
+const GRID_ROWS = Math.ceil(WORLD_H / GRID_CELL);
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -119,6 +123,33 @@ export class GameSim {
   private milestoneL9Spawned = false;
   private questIdleClearTimer = 0;
 
+  private readonly projectilePool: ProjectileState[] = [];
+  private readonly enemyGrid: EnemyState[][] = Array.from(
+    { length: GRID_COLS * GRID_ROWS },
+    () => []
+  );
+  private readonly dirtyGridCells: number[] = [];
+  private readonly projQueryScratch: EnemyState[] = [];
+  private readonly sepQueryScratch: EnemyState[] = [];
+  private readonly levelClearInput: InputFrame = {
+    moveX: 0,
+    moveY: 0,
+    aimX: 1,
+    aimY: 0,
+    fire: false,
+    dash: false,
+    reload: false,
+    dropWeapon: false,
+    nextWeapon: false,
+    prevWeapon: false,
+    weaponSlot: null,
+    pickupInteract: false,
+    pause: false,
+    perkChoice: null,
+    openPerkMenu: false,
+  };
+  private queryStampCounter = 0;
+
   constructor(config: GameSimConfig) {
     this.rng = createRng(config.seed);
     this.mode = config.mode ?? 'campaign';
@@ -168,6 +199,8 @@ export class GameSim {
     return {
       x: WORLD_W * 0.5,
       y: WORLD_H * 0.5,
+      prevX: WORLD_W * 0.5,
+      prevY: WORLD_H * 0.5,
       vx: 0,
       vy: 0,
       radius: 13,
@@ -349,7 +382,10 @@ export class GameSim {
     }
 
     // Clear residual enemy bullets & enemy hazards, keep player pickups briefly
-    this.projectiles = this.projectiles.filter((pr) => pr.owner === 'player');
+    for (let i = 0; i < this.projectiles.length; i++) {
+      if (this.projectiles[i]!.owner !== 'player') this.projectiles[i]!.dead = true;
+    }
+    this.compactProjectiles();
     this.hazards = [];
     this.enemies = [];
     this.survivors = [];
@@ -442,9 +478,28 @@ export class GameSim {
 
     // Handle level clear celebration breather
     if (this.phase === 'level_clear') {
+      this.snapshotPrevPositions();
       this.levelClearTimer -= dt;
       this.updatePlayerMovement(dt * 0.65, input);
-      this.updatePlayerWeapons(dt, { ...input, fire: false });
+      const lci = this.levelClearInput;
+      lci.moveX = input.moveX;
+      lci.moveY = input.moveY;
+      lci.aimX = input.aimX;
+      lci.aimY = input.aimY;
+      lci.aimWorldX = input.aimWorldX;
+      lci.aimWorldY = input.aimWorldY;
+      lci.fire = false;
+      lci.dash = input.dash;
+      lci.reload = input.reload;
+      lci.dropWeapon = input.dropWeapon;
+      lci.nextWeapon = input.nextWeapon;
+      lci.prevWeapon = input.prevWeapon;
+      lci.weaponSlot = input.weaponSlot;
+      lci.pickupInteract = input.pickupInteract;
+      lci.pause = input.pause;
+      lci.perkChoice = input.perkChoice;
+      lci.openPerkMenu = false;
+      this.updatePlayerWeapons(dt, lci);
       this.updateHazards(dt);
       this.updateProjectiles(dt);
       this.updateSurvivors(dt);
@@ -467,6 +522,8 @@ export class GameSim {
       return this.events;
     }
 
+    this.snapshotPrevPositions();
+
     this.time += dt;
     this.levelTime += dt;
     this.telemetry.duration += dt;
@@ -486,6 +543,9 @@ export class GameSim {
 
     // Compute ambient time-slow intensity (for GLSL shader & audio)
     this.timeSlowFactor = this.computeTimeSlowFactor();
+
+    // Build uniform spatial grid once per step for collisions, separation & AoE queries
+    this.rebuildEnemyGrid();
 
     // Track D: aim-ray targeting perks (Evil Eyes & Pyrokinetic) + Radioactive aura
     this.updateActivePerkAuras(dt);
@@ -576,7 +636,10 @@ export class GameSim {
     }
 
     // Clear enemy shots on wave clear for satisfying finish
-    this.projectiles = this.projectiles.filter((pr) => pr.owner === 'player');
+    for (let i = 0; i < this.projectiles.length; i++) {
+      if (this.projectiles[i]!.owner !== 'player') this.projectiles[i]!.dead = true;
+    }
+    this.compactProjectiles();
     this.emit({ type: 'level_clear', level: this.levelNumber });
 
     if (this.mode === 'quest') {
@@ -1238,14 +1301,191 @@ export class GameSim {
     return pts;
   }
 
-  private spawnProjectile(spec: Omit<ProjectileState, 'id'>): ProjectileState | null {
-    if (this.projectiles.length >= MAX_PROJECTILES) {
-      // Drop oldest enemy bullet if needed, never block player shots silently if possible
-      const idx = this.projectiles.findIndex((p) => p.owner === 'enemy');
-      if (idx >= 0) this.projectiles.splice(idx, 1);
-      else return null;
+  private snapshotPrevPositions(): void {
+    const p = this.player;
+    p.prevX = p.x;
+    p.prevY = p.y;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      e.prevX = e.x;
+      e.prevY = e.y;
     }
-    const pr: ProjectileState = { ...spec, id: this.nextId++ };
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const pr = this.projectiles[i]!;
+      pr.prevX = pr.x;
+      pr.prevY = pr.y;
+    }
+    for (let i = 0; i < this.survivors.length; i++) {
+      const s = this.survivors[i]!;
+      s.prevX = s.x;
+      s.prevY = s.y;
+    }
+  }
+
+  private rebuildEnemyGrid(): void {
+    const grid = this.enemyGrid;
+    const dirty = this.dirtyGridCells;
+    for (let i = 0; i < dirty.length; i++) {
+      grid[dirty[i]!]!.length = 0;
+    }
+    dirty.length = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (e.hp <= 0) continue;
+      const minC = clamp(Math.floor((e.x - e.radius) / GRID_CELL), 0, GRID_COLS - 1);
+      const maxC = clamp(Math.floor((e.x + e.radius) / GRID_CELL), 0, GRID_COLS - 1);
+      const minR = clamp(Math.floor((e.y - e.radius) / GRID_CELL), 0, GRID_ROWS - 1);
+      const maxR = clamp(Math.floor((e.y + e.radius) / GRID_CELL), 0, GRID_ROWS - 1);
+      for (let r = minR; r <= maxR; r++) {
+        const rowOff = r * GRID_COLS;
+        for (let c = minC; c <= maxC; c++) {
+          const cellIdx = rowOff + c;
+          const cell = grid[cellIdx]!;
+          if (cell.length === 0) dirty.push(cellIdx);
+          cell.push(e);
+        }
+      }
+    }
+  }
+
+  private queryEnemiesInCircle(
+    cx: number,
+    cy: number,
+    radius: number,
+    out: EnemyState[]
+  ): EnemyState[] {
+    const stamp = ++this.queryStampCounter;
+    out.length = 0;
+    const minC = clamp(Math.floor((cx - radius) / GRID_CELL), 0, GRID_COLS - 1);
+    const maxC = clamp(Math.floor((cx + radius) / GRID_CELL), 0, GRID_COLS - 1);
+    const minR = clamp(Math.floor((cy - radius) / GRID_CELL), 0, GRID_ROWS - 1);
+    const maxR = clamp(Math.floor((cy + radius) / GRID_CELL), 0, GRID_ROWS - 1);
+    const grid = this.enemyGrid;
+    for (let r = minR; r <= maxR; r++) {
+      const rowOff = r * GRID_COLS;
+      for (let c = minC; c <= maxC; c++) {
+        const cell = grid[rowOff + c]!;
+        for (let k = 0; k < cell.length; k++) {
+          const e = cell[k]!;
+          if (e.hp <= 0 || e.queryStamp === stamp) continue;
+          e.queryStamp = stamp;
+          out.push(e);
+        }
+      }
+    }
+    return out;
+  }
+
+  private compactProjectiles(): void {
+    const list = this.projectiles;
+    let write = 0;
+    for (let read = 0; read < list.length; read++) {
+      const pr = list[read]!;
+      if (pr.dead) {
+        if (this.projectilePool.length < MAX_PROJECTILE_POOL) {
+          pr.hitIds.length = 0;
+          this.projectilePool.push(pr);
+        }
+      } else {
+        if (write !== read) list[write] = pr;
+        write++;
+      }
+    }
+    list.length = write;
+  }
+
+  private spawnProjectile(
+    spec: Omit<ProjectileState, 'id' | 'prevX' | 'prevY' | 'dead'>
+  ): ProjectileState | null {
+    if (this.projectiles.length >= MAX_PROJECTILES) {
+      // Mark oldest live enemy bullet dead instead of splicing mid-iteration
+      let evicted = false;
+      for (let i = 0; i < this.projectiles.length; i++) {
+        const cand = this.projectiles[i]!;
+        if (!cand.dead && cand.owner === 'enemy') {
+          cand.dead = true;
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) return null;
+    }
+
+    let pr: ProjectileState;
+    const pooled = this.projectilePool.pop();
+    if (pooled) {
+      pr = pooled;
+      pr.id = this.nextId++;
+      pr.owner = spec.owner;
+      pr.weaponId = spec.weaponId;
+      pr.damageType = spec.damageType;
+      pr.x = spec.x;
+      pr.y = spec.y;
+      pr.prevX = spec.x;
+      pr.prevY = spec.y;
+      pr.vx = spec.vx;
+      pr.vy = spec.vy;
+      pr.radius = spec.radius;
+      pr.damage = spec.damage;
+      pr.life = spec.life;
+      pr.maxLife = spec.maxLife;
+      pr.pierce = spec.pierce;
+      pr.bounces = spec.bounces;
+      pr.knockback = spec.knockback;
+      pr.hitIds.length = 0;
+      for (let i = 0; i < spec.hitIds.length; i++) pr.hitIds.push(spec.hitIds[i]!);
+      pr.color = spec.color;
+      pr.size = spec.size;
+      pr.explodeRadius = spec.explodeRadius;
+      pr.leaveHazard = spec.leaveHazard;
+      pr.empPulse = spec.empPulse;
+      pr.isStormOrb = spec.isStormOrb;
+      pr.stormZapTimer = spec.stormZapTimer;
+      pr.isCrit = spec.isCrit;
+      pr.enemySource = spec.enemySource;
+      pr.splitGen = spec.splitGen;
+      pr.homing = spec.homing;
+      pr.isShrink = spec.isShrink;
+      pr.dead = false;
+    } else {
+      const hitIdsCopy: number[] = [];
+      for (let i = 0; i < spec.hitIds.length; i++) hitIdsCopy.push(spec.hitIds[i]!);
+      // Fixed property insertion order for a single monomorphic hidden class
+      pr = {
+        id: this.nextId++,
+        owner: spec.owner,
+        weaponId: spec.weaponId,
+        damageType: spec.damageType,
+        x: spec.x,
+        y: spec.y,
+        prevX: spec.x,
+        prevY: spec.y,
+        vx: spec.vx,
+        vy: spec.vy,
+        radius: spec.radius,
+        damage: spec.damage,
+        life: spec.life,
+        maxLife: spec.maxLife,
+        pierce: spec.pierce,
+        bounces: spec.bounces,
+        knockback: spec.knockback,
+        hitIds: hitIdsCopy,
+        color: spec.color,
+        size: spec.size,
+        explodeRadius: spec.explodeRadius,
+        leaveHazard: spec.leaveHazard,
+        empPulse: spec.empPulse,
+        isStormOrb: spec.isStormOrb,
+        stormZapTimer: spec.stormZapTimer,
+        isCrit: spec.isCrit,
+        enemySource: spec.enemySource,
+        splitGen: spec.splitGen,
+        homing: spec.homing,
+        isShrink: spec.isShrink,
+        dead: false,
+      };
+    }
+
     this.projectiles.push(pr);
     return pr;
   }
@@ -1299,10 +1539,14 @@ export class GameSim {
     if (emp) {
       const clearR = maxRadius * this.enemyBulletEraseRadiusScale;
       const clearR2 = clearR * clearR;
-      this.projectiles = this.projectiles.filter((pr) => {
-        if (pr.owner !== 'enemy') return true;
-        return distSq(x, y, pr.x, pr.y) > clearR2;
-      });
+      // Mark dead instead of replacing array mid-updateProjectiles!
+      for (let i = 0; i < this.projectiles.length; i++) {
+        const pr = this.projectiles[i]!;
+        if (pr.dead || pr.owner !== 'enemy') continue;
+        if (distSq(x, y, pr.x, pr.y) <= clearR2) {
+          pr.dead = true;
+        }
+      }
     }
   }
 
@@ -1500,11 +1744,15 @@ export class GameSim {
       }
     }
 
+    const ex = clamp(x, 30, WORLD_W - 30);
+    const ey = clamp(y, 30, WORLD_H - 30);
     const e: EnemyState = {
       id: this.nextId++,
       type,
-      x: clamp(x, 30, WORLD_W - 30),
-      y: clamp(y, 30, WORLD_H - 30),
+      x: ex,
+      y: ey,
+      prevX: ex,
+      prevY: ey,
       vx: 0,
       vy: 0,
       radius,
@@ -1541,6 +1789,9 @@ export class GameSim {
       flankBearing: this.rng.range(0, Math.PI * 2),
       plagueTimer: 0,
       evilEyeFrozen: false,
+      dotEmitTimer: 0,
+      dotAccumDmg: 0,
+      queryStamp: 0,
     };
     this.enemies.push(e);
 
@@ -1563,6 +1814,8 @@ export class GameSim {
       kind,
       x,
       y,
+      prevX: x,
+      prevY: y,
       vx: 0,
       vy: 0,
       radius: kind === 'llama' ? 13 : 11,
@@ -1650,7 +1903,9 @@ export class GameSim {
       if (p.radioactiveTimer <= 0) {
         p.radioactiveTimer = 0.33;
         const radius = 95;
-        for (const e of [...this.enemies]) {
+        const nearby = [...this.queryEnemiesInCircle(p.x, p.y, radius + 48, this.projQueryScratch)];
+        for (let i = 0; i < nearby.length; i++) {
+          const e = nearby[i]!;
           if (e.hp <= 0) continue;
           const d = Math.hypot(e.x - p.x, e.y - p.y);
           if (d <= radius + e.radius) {
@@ -1855,9 +2110,10 @@ export class GameSim {
 
   private updateProjectiles(dt: number): void {
     const p = this.player;
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      if (i >= this.projectiles.length) continue;
+    const count = this.projectiles.length;
+    for (let i = 0; i < count; i++) {
       const pr = this.projectiles[i]!;
+      if (pr.dead) continue;
 
       // Enemy projectiles slow down inside time-dilation bubbles and during Reflex Boost
       let moveScale = 1;
@@ -1939,7 +2195,7 @@ export class GameSim {
       }
 
       if (hitWall || pr.life <= 0) {
-        this.projectiles.splice(i, 1);
+        pr.dead = true;
         if (pr.isStormOrb && pr.owner === 'player') {
           this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.3), pr.damage * 1.6);
         } else if (pr.explodeRadius && pr.owner === 'player') {
@@ -1953,34 +2209,29 @@ export class GameSim {
       if (pr.owner === 'enemy') {
         const hitR = pr.radius + p.radius;
         if (distSq(pr.x, pr.y, p.x, p.y) <= hitR * hitR) {
-          this.projectiles.splice(i, 1);
+          pr.dead = true;
           this.hurtPlayer(pr.damage, pr.enemySource ?? 'spitter');
         }
         continue;
       }
 
-      // Player projectile hits enemies
-      let consumed = false;
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        if (j >= this.enemies.length) continue;
-        const e = this.enemies[j]!;
-        if (pr.hitIds.includes(e.id)) continue;
+      // Player projectile hits enemies (spatial grid query: O(local cell density) instead of O(P*E))
+      const candidates = this.queryEnemiesInCircle(pr.x, pr.y, pr.radius + 48, this.projQueryScratch);
+      for (let j = 0; j < candidates.length; j++) {
+        const e = candidates[j]!;
+        if (e.hp <= 0 || pr.hitIds.includes(e.id)) continue;
         const hitR = pr.radius + e.radius;
         if (distSq(pr.x, pr.y, e.x, e.y) <= hitR * hitR) {
           pr.hitIds.push(e.id);
 
           if (pr.empPulse) {
-            const pIdx = this.projectiles.indexOf(pr);
-            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
+            pr.dead = true;
             this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 96, pr.damage);
-            consumed = true;
             break;
           }
           if (pr.explodeRadius) {
-            const pIdx = this.projectiles.indexOf(pr);
-            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
+            pr.dead = true;
             this.triggerProjectileExplosion(pr);
-            consumed = true;
             break;
           }
 
@@ -2041,18 +2292,13 @@ export class GameSim {
           if (pr.pierce > 0) {
             pr.pierce--;
           } else {
-            const pIdx = this.projectiles.indexOf(pr);
-            if (pIdx >= 0) this.projectiles.splice(pIdx, 1);
-            consumed = true;
+            pr.dead = true;
             break;
           }
         }
       }
-
-      if (consumed) {
-        continue;
-      }
     }
+    this.compactProjectiles();
   }
 
   private zapFromStormOrb(pr: ProjectileState): void {
@@ -2060,7 +2306,9 @@ export class GameSim {
     let count = 0;
     const maxZaps = 2 + this.perkLevel('high_voltage');
     const color = DAMAGE_TYPE_DEFS.lightning.color;
-    for (const e of [...this.enemies]) {
+    const targets = [...this.queryEnemiesInCircle(pr.x, pr.y, 155 + 48, [])];
+    for (let i = 0; i < targets.length; i++) {
+      const e = targets[i]!;
       if (count >= maxZaps) break;
       if (e.hp <= 0) continue;
       if (distSq(pr.x, pr.y, e.x, e.y) <= r2) {
@@ -2216,15 +2464,33 @@ export class GameSim {
       e.vy += kbY * kbResist;
     }
 
-    this.emit({
-      type: 'hit',
-      x: e.x,
-      y: e.y,
-      amount: Math.round(dmg),
-      damageType,
-      isCrit,
-      targetType: e.type,
-    });
+    if (isDot) {
+      e.dotAccumDmg += dmg;
+      if (e.dotEmitTimer <= 0 && e.dotAccumDmg >= 1) {
+        this.emit({
+          type: 'hit',
+          x: e.x,
+          y: e.y,
+          amount: Math.round(e.dotAccumDmg),
+          damageType,
+          isCrit: false,
+          targetType: e.type,
+          isDot: true,
+        });
+        e.dotAccumDmg = 0;
+        e.dotEmitTimer = 0.25;
+      }
+    } else {
+      this.emit({
+        type: 'hit',
+        x: e.x,
+        y: e.y,
+        amount: Math.round(dmg),
+        damageType,
+        isCrit,
+        targetType: e.type,
+      });
+    }
 
     if (e.hp <= 0) {
       this.killEnemy(e, damageType);
@@ -2339,10 +2605,16 @@ export class GameSim {
     this.spawnXpGem(e.x, e.y, e.xp);
 
     // Weapon & power-up drop chances (tighter earned weapon economy!)
+    let occupiedSlots = 0;
+    for (let i = 0; i < this.player.slots.length; i++) {
+      if (this.player.slots[i] !== null) occupiedSlots++;
+    }
     const onlyHasPistol =
-      this.player.slots.filter((s) => s !== null).length === 1 &&
-      this.getActiveSlot().weaponId === 'pulse_pistol';
-    const groundWeapons = this.pickups.filter((pk) => pk.kind === 'weapon').length;
+      occupiedSlots === 1 && this.getActiveSlot().weaponId === 'pulse_pistol';
+    let groundWeapons = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      if (this.pickups[i]!.kind === 'weapon') groundWeapons++;
+    }
     const wDropChance =
       onlyHasPistol && groundWeapons === 0
         ? 0.24
@@ -2414,6 +2686,7 @@ export class GameSim {
       e.age += dt;
       e.animPhase += dt * 6;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+      if (e.dotEmitTimer > 0) e.dotEmitTimer = Math.max(0, e.dotEmitTimer - dt);
 
       // Status timers & DoT ticks
       if (e.acidTimer > 0) e.acidTimer = Math.max(0, e.acidTimer - dt);
@@ -2483,10 +2756,12 @@ export class GameSim {
       e.x = clamp(e.x + e.vx * dt * velScale, ARENA_MARGIN + e.radius, WORLD_W - ARENA_MARGIN - e.radius);
       e.y = clamp(e.y + e.vy * dt * velScale, ARENA_MARGIN + e.radius, WORLD_H - ARENA_MARGIN - e.radius);
 
-      // Soft separation between enemies so hordes read cleanly
+      // Soft separation between enemies using spatial grid so hordes read cleanly
       if (e.speed > 0 && !e.tags.includes('boss')) {
-        for (let j = i - 1; j >= Math.max(0, i - 10); j--) {
-          const o = this.enemies[j]!;
+        const neighbors = this.queryEnemiesInCircle(e.x, e.y, e.radius + 26, this.sepQueryScratch);
+        for (let j = 0; j < neighbors.length; j++) {
+          const o = neighbors[j]!;
+          if (o.id === e.id) continue;
           const minD = e.radius + o.radius;
           const dx = e.x - o.x;
           const dy = e.y - o.y;
@@ -3044,7 +3319,9 @@ export class GameSim {
     this.spawnShockwave(pk.x, pk.y, radius, 0.045, def.color, def.damageType === 'emp');
     this.emit({ type: 'explosion', x: pk.x, y: pk.y, radius, damageType: def.damageType });
     const r2 = radius * radius;
-    for (const e of [...this.enemies]) {
+    const nearby = this.queryEnemiesInCircle(pk.x, pk.y, radius + 48, []);
+    for (let i = 0; i < nearby.length; i++) {
+      const e = nearby[i]!;
       if (e.hp <= 0) continue;
       if (distSq(pk.x, pk.y, e.x, e.y) <= r2 + e.radius * e.radius) {
         this.damageEnemy(e, dmg, def.damageType, 0, 0);

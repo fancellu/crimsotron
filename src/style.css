@@ -311,6 +311,17 @@ body {
   transform: scale(1.04);
 }
 
+.audio-hint {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 232, 117, 0.45);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+
 .mini-btn {
   background: var(--panel);
   color: var(--text);
@@ -436,6 +447,9 @@ body {
 
 .w-ammo-fill {
   height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
 }
 
 .w-ammo-text {
