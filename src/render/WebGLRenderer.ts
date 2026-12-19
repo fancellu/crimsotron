@@ -1,4 +1,5 @@
 import type { GameSim } from '../sim/GameSim';
+import type { InputDevice } from '../sim/types';
 import { CanvasScene, type PointLight, type ShockwaveUniform } from './CanvasScene';
 import { BLOOM_BLUR_FRAG, COMPOSITE_FRAG, FULLSCREEN_VERT } from './shaders';
 
@@ -163,8 +164,8 @@ export class WebGLRenderer {
     return this.crtMode === 2 ? 'CRT Arcade' : this.crtMode === 1 ? 'Sharp + Bloom' : 'Raw Pixels';
   }
 
-  public render(sim: GameSim, showReticle: boolean): void {
-    const { lights, shockwaves } = this.scene.render(sim, showReticle);
+  public render(sim: GameSim, showReticle: boolean, activeDevice: InputDevice = 'kbm'): void {
+    const { lights, shockwaves } = this.scene.render(sim, showReticle, activeDevice);
     if (!this.usingWebGL || !this.gl || !this.blurProg || !this.compProg || !this.vao) {
       if (this.ctx2d) {
         this.ctx2d.imageSmoothingEnabled = false;

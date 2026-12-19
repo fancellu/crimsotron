@@ -149,6 +149,61 @@ body {
 .buff.cyan { color: var(--cyan); }
 .buff.green { color: var(--green); }
 
+.perks-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 280px;
+}
+
+.perk-pill {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(10, 14, 28, 0.85);
+  border: 1px solid color-mix(in srgb, var(--pcol, var(--cyan)) 70%, transparent);
+  color: var(--pcol, var(--text));
+  letter-spacing: 0.03em;
+  pointer-events: auto;
+}
+
+.pause-perks {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  text-align: left;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.pause-perks-title {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+  margin-bottom: 6px;
+}
+
+.pause-perk-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bumper-hint {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--cyan);
+  background: var(--panel);
+  border: 1px solid rgba(34, 243, 255, 0.55);
+  border-radius: 5px;
+  padding: 6px 8px;
+  align-self: center;
+}
+
 .hud-center {
   text-align: center;
   min-width: 180px;
@@ -539,9 +594,30 @@ body {
   transition: transform 0.1s ease, box-shadow 0.12s ease;
 }
 
-.perk-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 0 22px color-mix(in srgb, var(--pcol) 48%, transparent);
+.perk-card:hover,
+.perk-card.menu-focus {
+  transform: translateY(-4px) scale(1.02);
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--pcol) 68%, transparent);
+}
+
+.arcade-btn.menu-focus {
+  transform: translateY(-2px) scale(1.03);
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+  box-shadow: 0 0 22px rgba(255, 232, 117, 0.65);
+}
+
+.slider-row {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.slider-row.menu-focus {
+  border-color: var(--gold);
+  background: rgba(255, 232, 117, 0.1);
 }
 
 .perk-card-top {

@@ -64,6 +64,26 @@ export function checkInvariants(sim: GameSim): string[] {
     errors.push(`Hazard leak detected: count=${sim.hazards.length}`);
   }
 
+  // Abduction carrier integrity check (no dangling carrier/survivor references)
+  for (const s of sim.survivors) {
+    if (s.capturedByEnemyId !== null) {
+      const carrier = sim.enemies.find((e) => e.id === s.capturedByEnemyId);
+      if (!carrier || carrier.carryingSurvivorId !== s.id) {
+        errors.push(`Survivor ${s.id} has dangling capturedByEnemyId=${s.capturedByEnemyId}`);
+        break;
+      }
+    }
+  }
+  for (const e of sim.enemies) {
+    if (e.carryingSurvivorId !== null) {
+      const s = sim.survivors.find((sv) => sv.id === e.carryingSurvivorId);
+      if (!s || s.capturedByEnemyId !== e.id) {
+        errors.push(`Enemy ${e.id} has dangling carryingSurvivorId=${e.carryingSurvivorId}`);
+        break;
+      }
+    }
+  }
+
   // Softlock / progress stall detector
   if (sim.phase === 'playing' && !sim.levelDef.isBoss && sim.levelTime - sim.lastProgressTime > 90) {
     errors.push(`Wave stall detected on level ${sim.levelNumber} (no progress for >90s)`);

@@ -155,4 +155,76 @@ describe('GameSim core mechanics', () => {
 
     expect(run()).toEqual(run());
   });
+
+  it('allows direct weapon slot switching (0, 1, 2) and prev/next cycling', () => {
+    const sim = new GameSim({ seed: 55 });
+    sim.enemies = [];
+    sim.spawns = [];
+    sim.player.slots[0] = sim.makeWeaponSlot('pulse_pistol');
+    sim.player.slots[1] = sim.makeWeaponSlot('prism_laser');
+    sim.player.slots[2] = sim.makeWeaponSlot('arc_tesla');
+    sim.player.activeSlot = 0;
+
+    sim.step(FIXED_DT, { ...emptyInput(), weaponSlot: 2 });
+    expect(sim.player.activeSlot).toBe(2);
+
+    sim.step(FIXED_DT, { ...emptyInput(), weaponSlot: 1 });
+    expect(sim.player.activeSlot).toBe(1);
+
+    sim.step(FIXED_DT, { ...emptyInput(), prevWeapon: true });
+    expect(sim.player.activeSlot).toBe(0);
+
+    sim.step(FIXED_DT, { ...emptyInput(), prevWeapon: true });
+    expect(sim.player.activeSlot).toBe(2);
+
+    sim.step(FIXED_DT, { ...emptyInput(), nextWeapon: true });
+    expect(sim.player.activeSlot).toBe(0);
+  });
+
+  it('lets Grunts pick up humans, frees them when killed, and lets Brains abduct & mutate them', () => {
+    const sim = new GameSim({ seed: 77 });
+    sim.enemies = [];
+    sim.spawns = [];
+    sim.survivors = [
+      {
+        id: 9001,
+        kind: 'human',
+        x: 640,
+        y: 300,
+        vx: 0,
+        vy: 0,
+        radius: 11,
+        animPhase: 0,
+        panicTimer: 0,
+        capturedByEnemyId: null,
+        captureTimer: 0,
+        freeGraceTimer: 0,
+      },
+    ];
+    // Keep player far away so survivor isn't auto-rescued
+    sim.player.x = 180;
+    sim.player.y = 700;
+
+    const grunt = sim.spawnEnemy('grunt', 'any', 640, 316);
+    sim.step(FIXED_DT, emptyInput());
+    expect(grunt.carryingSurvivorId).toBe(9001);
+    expect(sim.survivors[0]!.capturedByEnemyId).toBe(grunt.id);
+
+    // Killing the kidnapper frees the human!
+    sim.damageEnemy(grunt, 999, 'bullet', 0, 0);
+    expect(sim.survivors[0]!.capturedByEnemyId).toBeNull();
+
+    // Wait out freeGraceTimer, then spawn a Brain right next to the human
+    sim.survivors[0]!.freeGraceTimer = 0;
+    const brain = sim.spawnEnemy('brain', 'any', sim.survivors[0]!.x, sim.survivors[0]!.y + 12);
+    sim.step(FIXED_DT, emptyInput());
+    expect(brain.carryingSurvivorId).toBe(9001);
+
+    // Advance past Brain mutation timer (2.8s)
+    for (let i = 0; i < 200; i++) {
+      sim.step(FIXED_DT, emptyInput());
+    }
+    expect(sim.survivors.length).toBe(0);
+    expect(sim.enemies.some((e) => e.type === 'prog')).toBe(true);
+  });
 });

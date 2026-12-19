@@ -392,6 +392,7 @@ export class BalanceBot {
       const d = Math.hypot(e.x - p.x, e.y - p.y);
       let score = 400 - d;
       if (e.type === 'brain' && sim.survivors.length > 0) score += 140;
+      if (e.carryingSurvivorId !== null) score += 180;
       if (e.type === 'nest') score += 90;
       if (e.type === 'prog' || e.type === 'stalker') score += 75;
       if (e.tags.includes('boss')) score += 60;

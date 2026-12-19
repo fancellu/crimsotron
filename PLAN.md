@@ -13,6 +13,8 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 3. **Elemental Mastery & Synergy**: Eight distinct damage types interact with enemy resistances/tags and combine into four juicy elemental synergy reactions.
 4. **Pure Deterministic Simulation**: All gameplay lives under `src/sim/` with **zero DOM, Canvas, WebGL, or Audio imports**, stepping at a fixed `60 Hz` tick with a seeded PRNG (`mulberry32`).
 5. **Bot-First Balance Verification**: Modeled after `tower-warden`'s `BalanceBot`, five scripted skill/ablation profiles (`casual`, `solid`, `expert`, `noPerks`, `pistolOnly`) play the full campaign headlessly to catch bugs, invariants, softlocks, and balance regressions automatically.
+6. **Universal Dialog Accessibility Invariant**: *Every dialog/overlay (`#title-screen`, `#perk-screen`, `#pause-screen`, `#end-screen`) MUST be 100% navigable and actionable from both Keyboard and Controller (Gamepad) without touching a mouse.* Enforced by `MenuNavigator` (`src/ui/MenuNavigator.ts`) and tested by `tests/dialogs.test.ts`.
+7. **Context-Aware Input Prompts**: On-screen prompts adapt live to the active input device (`[E] SWAP` / `[G] DROP` / `1-3` on Keyboard, `[X] SWAP` / `[B] DROP` / `[LB]`–`[RB]` on Controller, `SWAP` / `DROP` on Touch).
 
 ---
 

@@ -362,6 +362,7 @@ export class GameSim {
     if (this.phase === 'level_clear') {
       this.levelClearTimer -= dt;
       this.updatePlayerMovement(dt * 0.65, input);
+      this.updatePlayerWeapons(dt, { ...input, fire: false });
       this.updatePickups(dt);
       if (this.levelClearTimer <= 0) {
         if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
@@ -1214,6 +1215,7 @@ export class GameSim {
       slowTimer: 0,
       lastDamageType: 'bullet',
       noSplit: false,
+      carryingSurvivorId: null,
     };
     this.enemies.push(e);
 
@@ -1241,6 +1243,9 @@ export class GameSim {
       radius: kind === 'llama' ? 13 : 11,
       animPhase: this.rng.range(0, Math.PI * 2),
       panicTimer: 0,
+      capturedByEnemyId: null,
+      captureTimer: 0,
+      freeGraceTimer: 0,
     });
   }
 
@@ -1317,6 +1322,63 @@ export class GameSim {
     for (let i = this.survivors.length - 1; i >= 0; i--) {
       const s = this.survivors[i]!;
       s.animPhase += dt * 7;
+      if (s.freeGraceTimer > 0) {
+        s.freeGraceTimer = Math.max(0, s.freeGraceTimer - dt);
+      }
+
+      // If currently captured by an enemy, track above carrier and advance abduction/mutation timer
+      if (s.capturedByEnemyId !== null) {
+        const carrier = this.enemies.find((e) => e.id === s.capturedByEnemyId);
+        if (!carrier || carrier.carryingSurvivorId !== s.id) {
+          // Carrier disappeared — free survivor cleanly
+          s.capturedByEnemyId = null;
+          s.captureTimer = 0;
+          s.freeGraceTimer = 0.8;
+          this.emit({ type: 'abduct_freed', x: s.x, y: s.y, kind: s.kind });
+        } else {
+          s.x = carrier.x;
+          s.y = clamp(carrier.y - carrier.radius - 8, 34, WORLD_H - 34);
+          s.vx = carrier.vx;
+          s.vy = carrier.vy;
+          s.panicTimer = 1.0;
+
+          if (carrier.empStunTimer <= 0) {
+            s.captureTimer += dt;
+          }
+
+          const isBrain = carrier.type === 'brain';
+          if (isBrain && s.captureTimer >= 2.8) {
+            // Brain mutates the human/llama into a fast mutant Prog!
+            const sx = carrier.x;
+            const sy = carrier.y;
+            carrier.carryingSurvivorId = null;
+            this.survivors.splice(i, 1);
+            this.spawnEnemy('prog', 'any', sx, sy);
+            this.emit({ type: 'convert', x: sx, y: sy });
+            continue;
+          }
+
+          const nearEdge =
+            carrier.x <= ARENA_MARGIN + carrier.radius + 14 ||
+            carrier.x >= WORLD_W - ARENA_MARGIN - carrier.radius - 14 ||
+            carrier.y <= ARENA_MARGIN + carrier.radius + 14 ||
+            carrier.y >= WORLD_H - ARENA_MARGIN - carrier.radius - 14;
+          if (!isBrain && (nearEdge || s.captureTimer >= 4.5)) {
+            // Grunt abducts the survivor off-grid!
+            const sx = s.x;
+            const sy = s.y;
+            const kind = s.kind;
+            carrier.carryingSurvivorId = null;
+            this.survivors.splice(i, 1);
+            this.emit({ type: 'abduct_lost', x: sx, y: sy, kind });
+            continue;
+          }
+
+          // Player touching a captured survivor still won't snag them out of thin air unless carrier dies
+          // (or shoot the kidnapper to trigger FREED!)
+          continue;
+        }
+      }
 
       // Flee nearest enemy
       let fx = 0;
@@ -1745,6 +1807,18 @@ export class GameSim {
     if (idx < 0) return;
     this.enemies.splice(idx, 1);
 
+    // Drop and free any survivor this enemy was carrying!
+    if (e.carryingSurvivorId !== null) {
+      const carried = this.survivors.find((s) => s.id === e.carryingSurvivorId);
+      if (carried) {
+        carried.capturedByEnemyId = null;
+        carried.captureTimer = 0;
+        carried.freeGraceTimer = 0.8;
+        this.emit({ type: 'abduct_freed', x: carried.x, y: carried.y, kind: carried.kind });
+      }
+      e.carryingSurvivorId = null;
+    }
+
     const isBoss = e.tags.includes('boss');
     this.player.kills++;
     this.player.score += e.score;
@@ -1950,10 +2024,17 @@ export class GameSim {
         break;
       }
       case 'brain': {
-        // Seek nearest survivor to mutate into a Prog!
+        // Already carrying a survivor: hover slowly while mutating them into a Prog
+        if (e.carryingSurvivorId !== null) {
+          e.vx += (-nx * e.speed * 0.45 - e.vx) * Math.min(1, dt * 5);
+          e.vy += (-ny * e.speed * 0.45 - e.vy) * Math.min(1, dt * 5);
+          break;
+        }
+        // Seek nearest free survivor to pick up and mutate into a Prog!
         let targetSurvivor: SurvivorState | null = null;
         let bestS = Infinity;
         for (const s of this.survivors) {
+          if (s.capturedByEnemyId !== null || s.freeGraceTimer > 0) continue;
           const d2 = distSq(e.x, e.y, s.x, s.y);
           if (d2 < bestS) {
             bestS = d2;
@@ -1964,14 +2045,19 @@ export class GameSim {
           const sdx = targetSurvivor.x - e.x;
           const sdy = targetSurvivor.y - e.y;
           const sd = Math.hypot(sdx, sdy) || 1;
-          e.vx += ((sdx / sd) * e.speed * 1.15 - e.vx) * Math.min(1, dt * 6);
-          e.vy += ((sdy / sd) * e.speed * 1.15 - e.vy) * Math.min(1, dt * 6);
-          if (sd < e.radius + targetSurvivor.radius + 4) {
-            const sx = targetSurvivor.x;
-            const sy = targetSurvivor.y;
-            this.survivors.splice(this.survivors.indexOf(targetSurvivor), 1);
-            this.spawnEnemy('prog', 'any', sx, sy);
-            this.emit({ type: 'convert', x: sx, y: sy });
+          e.vx += ((sdx / sd) * e.speed * 1.25 - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((sdy / sd) * e.speed * 1.25 - e.vy) * Math.min(1, dt * 6);
+          if (sd < e.radius + targetSurvivor.radius + 6) {
+            e.carryingSurvivorId = targetSurvivor.id;
+            targetSurvivor.capturedByEnemyId = e.id;
+            targetSurvivor.captureTimer = 0;
+            this.emit({
+              type: 'abduct_start',
+              x: targetSurvivor.x,
+              y: targetSurvivor.y,
+              kind: targetSurvivor.kind,
+              byBrain: true,
+            });
           }
         } else {
           e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 5);
@@ -2062,6 +2148,59 @@ export class GameSim {
         break;
       }
       default: {
+        // Grunts opportunistically pick up nearby humans/llamas and drag them toward the nearest arena wall
+        if (e.type === 'grunt') {
+          if (e.carryingSurvivorId !== null) {
+            const dLeft = e.x;
+            const dRight = WORLD_W - e.x;
+            const dTop = e.y;
+            const dBottom = WORLD_H - e.y;
+            const minEdge = Math.min(dLeft, dRight, dTop, dBottom);
+            let ex = 0;
+            let ey = 0;
+            if (minEdge === dLeft) ex = -1;
+            else if (minEdge === dRight) ex = 1;
+            else if (minEdge === dTop) ey = -1;
+            else ey = 1;
+            const carrySpd = e.speed * 0.9;
+            e.vx += (ex * carrySpd - e.vx) * Math.min(1, dt * 6);
+            e.vy += (ey * carrySpd - e.vy) * Math.min(1, dt * 6);
+            break;
+          }
+
+          const grabRange = this.levelNumber === 1 ? 185 : 245;
+          let targetSurvivor: SurvivorState | null = null;
+          let bestS = grabRange * grabRange;
+          for (const s of this.survivors) {
+            if (s.capturedByEnemyId !== null || s.freeGraceTimer > 0) continue;
+            const d2 = distSq(e.x, e.y, s.x, s.y);
+            if (d2 < bestS) {
+              bestS = d2;
+              targetSurvivor = s;
+            }
+          }
+          if (targetSurvivor) {
+            const sdx = targetSurvivor.x - e.x;
+            const sdy = targetSurvivor.y - e.y;
+            const sd = Math.hypot(sdx, sdy) || 1;
+            e.vx += ((sdx / sd) * e.speed * 1.12 - e.vx) * Math.min(1, dt * 6);
+            e.vy += ((sdy / sd) * e.speed * 1.12 - e.vy) * Math.min(1, dt * 6);
+            if (sd < e.radius + targetSurvivor.radius + 6) {
+              e.carryingSurvivorId = targetSurvivor.id;
+              targetSurvivor.capturedByEnemyId = e.id;
+              targetSurvivor.captureTimer = 0;
+              this.emit({
+                type: 'abduct_start',
+                x: targetSurvivor.x,
+                y: targetSurvivor.y,
+                kind: targetSurvivor.kind,
+                byBrain: false,
+              });
+            }
+            break;
+          }
+        }
+
         // Grunt, Swarmer, Hulk, Prog, Splitter
         e.vx += (nx * e.speed - e.vx) * Math.min(1, dt * 6);
         e.vy += (ny * e.speed - e.vy) * Math.min(1, dt * 6);

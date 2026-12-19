@@ -2,7 +2,7 @@ import { DAMAGE_TYPE_DEFS } from '../sim/data/damageTypes';
 import { ENEMY_DEFS } from '../sim/data/enemies';
 import { PERK_DEFS } from '../sim/data/perks';
 import { WEAPON_DEFS } from '../sim/data/weapons';
-import { MAX_SLOTS, type GameMode, type PerkId } from '../sim/types';
+import { MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
 
@@ -50,7 +50,12 @@ export class HudController {
   private readonly bossName: HTMLElement;
   private readonly bossFill: HTMLElement;
   private readonly buffsEl: HTMLElement;
+  private readonly perksRowEl: HTMLElement;
+  private readonly pausePerksEl: HTMLElement;
   private readonly slotsEl: HTMLElement;
+  private readonly lbHintEl: HTMLElement;
+  private readonly rbHintEl: HTMLElement;
+  private readonly dropBtnEl: HTMLButtonElement;
   private readonly perkGrid: HTMLElement;
   private readonly endTitle: HTMLElement;
   private readonly endStats: HTMLElement;
@@ -61,6 +66,8 @@ export class HudController {
   private readonly muteBtn: HTMLButtonElement;
 
   private lastPerkSignature = '';
+  private lastOwnedPerksSignature = '';
+  private lastSlotsSignature = '';
   private bannerTimer = 0;
 
   constructor(private readonly cb: HudCallbacks) {
@@ -86,7 +93,12 @@ export class HudController {
     this.bossName = document.getElementById('boss-name')!;
     this.bossFill = document.getElementById('boss-fill')!;
     this.buffsEl = document.getElementById('buffs-row')!;
+    this.perksRowEl = document.getElementById('perks-row')!;
+    this.pausePerksEl = document.getElementById('pause-perks')!;
     this.slotsEl = document.getElementById('weapon-slots')!;
+    this.lbHintEl = document.getElementById('lb-hint')!;
+    this.rbHintEl = document.getElementById('rb-hint')!;
+    this.dropBtnEl = document.getElementById('btn-hud-drop') as HTMLButtonElement;
     this.perkGrid = document.getElementById('perk-grid')!;
     this.endTitle = document.getElementById('end-title')!;
     this.endStats = document.getElementById('end-stats')!;
@@ -138,7 +150,29 @@ export class HudController {
     this.muteBtn.textContent = `Audio: ${muted ? 'MUTED' : 'ON'}`;
   }
 
-  public update(sim: GameSim, screen: ScreenState, botDemoActive: boolean, dt: number): void {
+  public getActiveOverlayElement(screen: ScreenState): HTMLElement | null {
+    switch (screen) {
+      case 'title':
+        return this.titleEl;
+      case 'perk':
+        return this.perkEl;
+      case 'paused':
+        return this.pauseEl;
+      case 'victory':
+      case 'game_over':
+        return this.endEl;
+      default:
+        return null;
+    }
+  }
+
+  public update(
+    sim: GameSim,
+    screen: ScreenState,
+    botDemoActive: boolean,
+    dt: number,
+    activeDevice: InputDevice = 'kbm'
+  ): void {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.bannerEl.classList.add('hidden');
@@ -197,15 +231,24 @@ export class HudController {
     if (p.shepherdTimer > 0) buffs.push(`<span class="buff green">SHEPHERD ${p.shepherdTimer.toFixed(1)}s</span>`);
     this.buffsEl.innerHTML = buffs.join('');
 
+    // Owned perks chips (on HUD + inside Pause menu)
+    this.renderOwnedPerks(sim);
+
+    // Input-aware weapon rack hints & drop button
+    this.lbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
+    this.rbHintEl.classList.toggle('hidden', activeDevice !== 'gamepad');
+    this.dropBtnEl.textContent =
+      activeDevice === 'gamepad' ? '[B] DROP' : activeDevice === 'touch' ? 'DROP' : '[G] DROP';
+
     // 3-slot weapon rack
-    this.renderWeaponSlots(sim);
+    this.renderWeaponSlots(sim, activeDevice);
 
     // Perk cards when awaiting choice
     if (screen === 'perk') {
-      const sig = p.perkChoices.join(',');
+      const sig = `${p.perkChoices.join(',')}|${activeDevice}`;
       if (sig !== this.lastPerkSignature) {
         this.lastPerkSignature = sig;
-        this.renderPerkCards(p.perkChoices);
+        this.renderPerkCards(p.perkChoices, activeDevice);
       }
     } else {
       this.lastPerkSignature = '';
@@ -230,14 +273,51 @@ export class HudController {
     }
   }
 
-  private renderWeaponSlots(sim: GameSim): void {
+  private renderOwnedPerks(sim: GameSim): void {
+    const entries = (Object.entries(sim.player.perks) as Array<[PerkId, number]>).filter(
+      ([, count]) => count > 0
+    );
+    const sig = entries.map(([id, c]) => `${id}:${c}`).join('|');
+    if (sig === this.lastOwnedPerksSignature) return;
+    this.lastOwnedPerksSignature = sig;
+
+    if (entries.length === 0) {
+      this.perksRowEl.innerHTML = '';
+      this.pausePerksEl.classList.add('hidden');
+      this.pausePerksEl.innerHTML = '';
+      return;
+    }
+
+    const pills = entries
+      .map(([id, count]) => {
+        const def = PERK_DEFS[id];
+        const stack = count > 1 ? ` ×${count}` : '';
+        return `<span class="perk-pill" style="--pcol:${def.color}" title="${def.description}">${def.name}${stack}</span>`;
+      })
+      .join('');
+
+    this.perksRowEl.innerHTML = pills;
+    this.pausePerksEl.classList.remove('hidden');
+    this.pausePerksEl.innerHTML = `<div class="pause-perks-title">ACTIVE PERKS (${entries.reduce((a, [, c]) => a + c, 0)})</div><div class="pause-perk-list">${pills}</div>`;
+  }
+
+  private renderWeaponSlots(sim: GameSim, activeDevice: InputDevice): void {
     const p = sim.player;
+    const sig =
+      `${p.activeSlot}|${activeDevice}|` +
+      p.slots
+        .map((s) => (s ? `${s.weaponId}:${s.clip}/${s.maxClip}:${s.reloadTimer > 0 ? Math.round(s.reloadTimer * 20) : 0}` : 'empty'))
+        .join('|');
+    if (sig === this.lastSlotsSignature) return;
+    this.lastSlotsSignature = sig;
+
     const parts: string[] = [];
     for (let i = 0; i < MAX_SLOTS; i++) {
       const slot = p.slots[i];
       const active = i === p.activeSlot;
+      const keyLabel = activeDevice === 'gamepad' ? `SLOT ${i + 1}` : activeDevice === 'touch' ? '' : `${i + 1}`;
       if (!slot) {
-        parts.push(`<div class="w-slot empty"><span class="w-key">${i + 1}</span><span class="w-empty">EMPTY</span></div>`);
+        parts.push(`<div class="w-slot empty"><span class="w-key">${keyLabel}</span><span class="w-empty">EMPTY</span></div>`);
         continue;
       }
       const def = WEAPON_DEFS[slot.weaponId];
@@ -251,7 +331,7 @@ export class HudController {
       parts.push(`
         <button type="button" class="w-slot ${active ? 'active' : ''}" data-slot="${i}" style="--wcol: ${def.color}">
           <div class="w-top">
-            <span class="w-key">${i + 1}</span>
+            <span class="w-key">${keyLabel}</span>
             <span class="w-tag" style="background:${dtDef.color}">${dtDef.shortLabel}</span>
           </div>
           <div class="w-name">${def.shortName}</div>
@@ -269,14 +349,15 @@ export class HudController {
     });
   }
 
-  private renderPerkCards(choices: PerkId[]): void {
+  private renderPerkCards(choices: PerkId[], activeDevice: InputDevice): void {
     this.perkGrid.innerHTML = choices
       .map((id, idx) => {
         const def = PERK_DEFS[id];
+        const keyBadge = activeDevice === 'gamepad' ? 'D-PAD + [A]' : `[${idx + 1}]`;
         return `
           <button type="button" class="perk-card" data-perk-idx="${idx}" style="--pcol:${def.color}">
             <div class="perk-card-top">
-              <span class="perk-key">[${idx + 1}]</span>
+              <span class="perk-key">${keyBadge}</span>
               <span class="perk-tag" style="color:${def.color}">${def.tag}</span>
             </div>
             <div class="perk-name">${def.name}</div>

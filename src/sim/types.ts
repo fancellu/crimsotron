@@ -178,6 +178,8 @@ export interface PlayerState {
   weaponDropsUsed: number;
 }
 
+export type InputDevice = 'kbm' | 'gamepad' | 'touch';
+
 export interface EnemyState {
   id: number;
   type: EnemyId;
@@ -215,6 +217,8 @@ export interface EnemyState {
   // Attribution
   lastDamageType: DamageType;
   noSplit: boolean;
+  // Abduction
+  carryingSurvivorId: number | null;
 }
 
 export interface ProjectileState {
@@ -290,6 +294,9 @@ export interface SurvivorState {
   radius: number;
   animPhase: number;
   panicTimer: number;
+  capturedByEnemyId: number | null;
+  captureTimer: number;
+  freeGraceTimer: number;
 }
 
 export interface LightningArc {
@@ -394,6 +401,9 @@ export type SimEvent =
   | { type: 'reload'; x: number; y: number; weaponId: WeaponId }
   | { type: 'dash'; x: number; y: number; dx: number; dy: number }
   | { type: 'rescue'; x: number; y: number; kind: 'human' | 'llama'; points: number; combo: number }
+  | { type: 'abduct_start'; x: number; y: number; kind: 'human' | 'llama'; byBrain: boolean }
+  | { type: 'abduct_freed'; x: number; y: number; kind: 'human' | 'llama' }
+  | { type: 'abduct_lost'; x: number; y: number; kind: 'human' | 'llama' }
   | { type: 'convert'; x: number; y: number }
   | { type: 'player_hurt'; x: number; y: number; amount: number; shielded: boolean; source: EnemyId }
   | { type: 'level_up'; level: number; x: number; y: number }

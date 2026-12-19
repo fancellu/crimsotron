@@ -1,6 +1,6 @@
 import { WEAPON_DEFS } from '../sim/data/weapons';
 import { DAMAGE_TYPE_DEFS } from '../sim/data/damageTypes';
-import { WORLD_H, WORLD_W, type DamageType, type SimEvent } from '../sim/types';
+import { WORLD_H, WORLD_W, type DamageType, type InputDevice, type SimEvent } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import { PixelSprites } from './PixelSprites';
 import { TerrainLayer } from './TerrainLayer';
@@ -216,6 +216,62 @@ export class CanvasScene {
           });
           break;
         }
+        case 'abduct_start': {
+          this.spawnBurst(ev.x, ev.y, 10, ev.byBrain ? '#e879f9' : '#ff4d6d', 95, 0.35, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 20,
+            vy: -32,
+            text: ev.byBrain ? 'CAPTURED!' : 'GRABBED!',
+            color: ev.byBrain ? '#f0abfc' : '#ff4d6d',
+            life: 0.9,
+            maxLife: 0.9,
+            scale: 1.05,
+          });
+          break;
+        }
+        case 'abduct_freed': {
+          this.spawnBurst(ev.x, ev.y, 12, '#22f3ff', 110, 0.35, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 18,
+            vy: -36,
+            text: 'FREED!',
+            color: '#22f3ff',
+            life: 0.9,
+            maxLife: 0.9,
+            scale: 1.1,
+          });
+          break;
+        }
+        case 'abduct_lost': {
+          this.spawnBurst(ev.x, ev.y, 14, '#ff2a6d', 120, 0.42, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 18,
+            vy: -34,
+            text: 'ABDUCTED!',
+            color: '#ff2a6d',
+            life: 1.05,
+            maxLife: 1.05,
+            scale: 1.15,
+          });
+          break;
+        }
+        case 'convert': {
+          this.spawnBurst(ev.x, ev.y, 18, '#ff1e56', 145, 0.48, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 18,
+            vy: -36,
+            text: 'MUTATED!',
+            color: '#ff1e56',
+            life: 1.05,
+            maxLife: 1.05,
+            scale: 1.2,
+          });
+          break;
+        }
         case 'pickup': {
           this.texts.push({
             x: ev.x,
@@ -336,7 +392,8 @@ export class CanvasScene {
 
   public render(
     sim: GameSim,
-    showReticle: boolean
+    showReticle: boolean,
+    activeDevice: InputDevice = 'kbm'
   ): { lights: PointLight[]; shockwaves: ShockwaveUniform[] } {
     const sCtx = this.sCtx;
     const eCtx = this.eCtx;
@@ -484,6 +541,41 @@ export class CanvasScene {
       if (s.kind === 'llama') {
         eCtx.fillStyle = '#ff2a6d';
         eCtx.fillRect(px - 2, py - dh * 0.3, 3, 2);
+      }
+      // Show unmistakable tether, progress ring, and HELP! callout when carried by an enemy
+      if (s.capturedByEnemyId !== null) {
+        const carrier = sim.enemies.find((e) => e.id === s.capturedByEnemyId);
+        const isBrain = carrier?.type === 'brain';
+        const maxT = isBrain ? 2.8 : 4.5;
+        const pct = Math.min(1, s.captureTimer / maxT);
+        const ringCol = isBrain ? '#e879f9' : '#ff2a6d';
+
+        if (carrier) {
+          const cx = toScreenX(carrier.x);
+          const cy = toScreenY(carrier.y);
+          eCtx.strokeStyle = ringCol;
+          eCtx.lineWidth = 1.5;
+          eCtx.beginPath();
+          eCtx.moveTo(cx, cy);
+          eCtx.lineTo(px, py);
+          eCtx.stroke();
+        }
+
+        sCtx.strokeStyle = ringCol;
+        sCtx.lineWidth = 1.5;
+        sCtx.beginPath();
+        sCtx.arc(px, py, 9, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+        sCtx.stroke();
+
+        if (Math.floor(sim.time * 10) % 2 === 0) {
+          sCtx.font = 'bold 6px monospace';
+          sCtx.textAlign = 'center';
+          sCtx.fillStyle = '#07080f';
+          sCtx.fillText('HELP!', px + 1, py - 12);
+          sCtx.fillStyle = '#ffe875';
+          sCtx.fillText('HELP!', px, py - 13);
+        }
+        addLight(s.x, s.y, 70, ringCol, 0.75);
       }
     }
 
@@ -638,18 +730,20 @@ export class CanvasScene {
       eCtx.stroke();
     }
 
-    // Nearby weapon swap prompt
+    // Nearby weapon swap prompt (context-aware for Keyboard / Controller / Touch)
     if (p.nearbyWeaponPickupId !== null && p.slots.every((s) => s !== null)) {
       const pk = sim.pickups.find((x) => x.id === p.nearbyWeaponPickupId);
       if (pk?.weaponId) {
+        const label =
+          activeDevice === 'gamepad' ? '[X] SWAP' : activeDevice === 'touch' ? 'SWAP' : '[E] SWAP';
         const sx2 = toScreenX(pk.x);
         const sy2 = toScreenY(pk.y - 26);
         sCtx.font = 'bold 7px monospace';
         sCtx.textAlign = 'center';
         sCtx.fillStyle = '#07080f';
-        sCtx.fillRect(sx2 - 22, sy2 - 7, 44, 9);
-        sCtx.fillStyle = '#ffe875';
-        sCtx.fillText('[E] SWAP', sx2, sy2);
+        sCtx.fillRect(sx2 - 24, sy2 - 7, 48, 9);
+        sCtx.fillStyle = activeDevice === 'gamepad' ? '#22f3ff' : '#ffe875';
+        sCtx.fillText(label, sx2, sy2);
       }
     }
 

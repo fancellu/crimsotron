@@ -1,4 +1,5 @@
-import { emptyInput, type InputFrame } from '../sim/types';
+import { emptyInput, type InputDevice, type InputFrame } from '../sim/types';
+import type { MenuInputFrame } from '../ui/MenuNavigator';
 
 export interface TouchInputState {
   moveX: number;
@@ -24,8 +25,9 @@ export interface InputCallbacks {
 /**
  * Unified input layer combining:
  * - Keyboard + Mouse (exact diagonal normalization for W+D etc.)
- * - Standard Gamepad API (twin-stick + deadzone + optional right-stick auto-fire + rumble)
+ * - Standard Gamepad API (twin-stick + deadzone + LB/RB/DPad/Y weapon select + rumble)
  * - Touch overlay virtual dual-sticks + action buttons
+ * - Menu input polling for universal Keyboard & Controller dialog navigation
  */
 export class InputManager {
   public readonly keys = new Set<string>();
@@ -34,8 +36,12 @@ export class InputManager {
   public mouseDownLeft = false;
   public mouseDownRight = false;
   public gamepadAutoFire = true;
+  public activeDevice: InputDevice = 'kbm';
   public usingGamepad = false;
   public usingTouch = false;
+
+  private lastMouseClientX = -999;
+  private lastMouseClientY = -999;
 
   private pendingWeaponSlot: number | null = null;
   private pendingNextWeapon = false;
@@ -45,6 +51,22 @@ export class InputManager {
   private pendingDash = false;
   private pendingSwap = false;
   private pendingPerkChoice: number | null = null;
+
+  // Menu-only edge-triggered queues
+  private pendingMenuNavX: -1 | 0 | 1 = 0;
+  private pendingMenuNavY: -1 | 0 | 1 = 0;
+  private pendingMenuConfirm = false;
+  private pendingMenuCancel = false;
+  private pendingMenuDigit: number | null = null;
+
+  // Repeat timer for held controller stick / dpad in menus
+  private menuRepeatTimer = 0;
+  private lastMenuDirX: -1 | 0 | 1 = 0;
+  private lastMenuDirY: -1 | 0 | 1 = 0;
+
+  // Post-menu grace prevents A/Enter/Space confirm from accidentally dashing/firing
+  private postMenuGrace = 0;
+
   private prevGpButtons: boolean[] = [];
 
   public touchState: TouchInputState = {
@@ -85,12 +107,33 @@ export class InputManager {
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
   }
 
+  public beginPostMenuGrace(seconds = 0.24): void {
+    this.postMenuGrace = Math.max(this.postMenuGrace, seconds);
+    this.pendingDash = false;
+    this.pendingSwap = false;
+    this.pendingDrop = false;
+    this.pendingReload = false;
+    this.pendingWeaponSlot = null;
+    this.pendingPerkChoice = null;
+    this.pendingMenuConfirm = false;
+    this.pendingMenuCancel = false;
+    this.pendingMenuDigit = null;
+  }
+
   public queueWeaponSlot(slot: number): void {
     this.pendingWeaponSlot = slot;
   }
 
   public queuePerkChoice(idx: number): void {
     this.pendingPerkChoice = idx;
+  }
+
+  public clearMenuQueues(): void {
+    this.pendingMenuNavX = 0;
+    this.pendingMenuNavY = 0;
+    this.pendingMenuConfirm = false;
+    this.pendingMenuCancel = false;
+    this.pendingMenuDigit = null;
   }
 
   public triggerRumble(intensity = 0.5, durationMs = 110): void {
@@ -118,6 +161,12 @@ export class InputManager {
     }
   }
 
+  private setActiveDevice(dev: InputDevice): void {
+    this.activeDevice = dev;
+    this.usingGamepad = dev === 'gamepad';
+    if (dev === 'touch') this.usingTouch = true;
+  }
+
   private handleContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
   };
@@ -130,6 +179,7 @@ export class InputManager {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.callbacks.onUserGesture();
+    this.setActiveDevice('kbm');
     const code = e.code;
 
     if (
@@ -137,7 +187,8 @@ export class InputManager {
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
-      code === 'Space'
+      code === 'Space' ||
+      code === 'Tab'
     ) {
       e.preventDefault();
     }
@@ -145,7 +196,16 @@ export class InputManager {
     if (e.repeat) return;
     this.keys.add(code);
 
+    // Universal menu navigation keys
+    if (code === 'ArrowLeft' || code === 'KeyA') this.pendingMenuNavX = -1;
+    else if (code === 'ArrowRight' || code === 'KeyD') this.pendingMenuNavX = 1;
+    else if (code === 'ArrowUp' || code === 'KeyW') this.pendingMenuNavY = -1;
+    else if (code === 'ArrowDown' || code === 'KeyS') this.pendingMenuNavY = 1;
+    else if (code === 'Tab') this.pendingMenuNavY = e.shiftKey ? -1 : 1;
+    else if (code === 'Enter' || code === 'Space' || code === 'NumpadEnter') this.pendingMenuConfirm = true;
+
     if (code === 'Escape' || code === 'KeyP') {
+      this.pendingMenuCancel = true;
       this.callbacks.onPauseToggle();
     } else if (code === 'KeyM') {
       this.callbacks.onMuteToggle();
@@ -155,17 +215,21 @@ export class InputManager {
     } else if (code === 'F8') {
       e.preventDefault();
       this.callbacks.onBotToggle();
-    } else if (code === 'Digit1') {
+    } else if (code === 'Digit1' || code === 'Numpad1') {
       this.pendingWeaponSlot = 0;
       this.pendingPerkChoice = 0;
-    } else if (code === 'Digit2') {
+      this.pendingMenuDigit = 0;
+    } else if (code === 'Digit2' || code === 'Numpad2') {
       this.pendingWeaponSlot = 1;
       this.pendingPerkChoice = 1;
-    } else if (code === 'Digit3') {
+      this.pendingMenuDigit = 1;
+    } else if (code === 'Digit3' || code === 'Numpad3') {
       this.pendingWeaponSlot = 2;
       this.pendingPerkChoice = 2;
-    } else if (code === 'Digit4') {
+      this.pendingMenuDigit = 2;
+    } else if (code === 'Digit4' || code === 'Numpad4') {
       this.pendingPerkChoice = 3;
+      this.pendingMenuDigit = 3;
     } else if (code === 'KeyG' || code === 'KeyQ') {
       this.pendingDrop = true;
     } else if (code === 'KeyR') {
@@ -183,7 +247,14 @@ export class InputManager {
 
   private handlePointerMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
-    this.usingGamepad = false;
+    // Ignore tiny desk-bump jitter so controller prompts don't flicker back to [E]
+    const moveDist = Math.hypot(e.clientX - this.lastMouseClientX, e.clientY - this.lastMouseClientY);
+    if (this.lastMouseClientX >= 0 && moveDist > 4) {
+      this.setActiveDevice('kbm');
+    }
+    this.lastMouseClientX = e.clientX;
+    this.lastMouseClientY = e.clientY;
+
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       this.mouseNormX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -194,11 +265,11 @@ export class InputManager {
   private handlePointerDown = (e: PointerEvent): void => {
     this.callbacks.onUserGesture();
     if (e.pointerType === 'touch') {
-      this.usingTouch = true;
+      this.setActiveDevice('touch');
       return;
     }
+    this.setActiveDevice('kbm');
     if (e.target !== this.canvas) return;
-    this.usingGamepad = false;
     if (e.button === 0) this.mouseDownLeft = true;
     if (e.button === 2) {
       this.mouseDownRight = true;
@@ -214,12 +285,100 @@ export class InputManager {
 
   private handleWheel = (e: WheelEvent): void => {
     if (Math.abs(e.deltaY) < 4) return;
+    this.setActiveDevice('kbm');
     if (e.deltaY > 0) this.pendingNextWeapon = true;
     else this.pendingPrevWeapon = true;
   };
 
-  public sample(screenToWorld: (nx: number, ny: number) => { x: number; y: number }): InputFrame {
+  private readGamepad(): Gamepad | undefined {
+    const gps = navigator.getGamepads?.();
+    return gps ? [...gps].find((g): g is Gamepad => g !== null && g.connected) : undefined;
+  }
+
+  /**
+   * Poll keyboard & controller navigation input for ALL dialogs/overlays
+   * (title, perk picker, pause/settings, victory/game-over).
+   */
+  public pollMenuInput(dt: number): MenuInputFrame {
+    const out: MenuInputFrame = {
+      navX: this.pendingMenuNavX,
+      navY: this.pendingMenuNavY,
+      confirm: this.pendingMenuConfirm,
+      cancel: this.pendingMenuCancel,
+      directDigit: this.pendingMenuDigit,
+    };
+
+    // Clear queued keyboard edges
+    this.pendingMenuNavX = 0;
+    this.pendingMenuNavY = 0;
+    this.pendingMenuConfirm = false;
+    this.pendingMenuCancel = false;
+    this.pendingMenuDigit = null;
+
+    // Also clear gameplay queues so switching back to playing is clean
+    this.pendingWeaponSlot = null;
+    this.pendingNextWeapon = false;
+    this.pendingPrevWeapon = false;
+    this.pendingDrop = false;
+    this.pendingReload = false;
+    this.pendingDash = false;
+    this.pendingSwap = false;
+    this.pendingPerkChoice = null;
+
+    const gp = this.readGamepad();
+    if (gp) {
+      const pressed = (idx: number): boolean => !!gp.buttons[idx]?.pressed;
+      const justPressed = (idx: number): boolean => pressed(idx) && !this.prevGpButtons[idx];
+
+      // Detect any button or stick touch to flip prompt device to gamepad
+      const lx = gp.axes[0] ?? 0;
+      const ly = gp.axes[1] ?? 0;
+      const anyBtn = gp.buttons.some((b) => b.pressed);
+      if (anyBtn || Math.hypot(lx, ly) > 0.35) {
+        this.callbacks.onUserGesture();
+        this.setActiveDevice('gamepad');
+      }
+
+      // Continuous directional state (D-Pad OR Left Stick)
+      let dirX: -1 | 0 | 1 = 0;
+      let dirY: -1 | 0 | 1 = 0;
+      if (pressed(14) || lx < -0.5) dirX = -1;
+      else if (pressed(15) || lx > 0.5) dirX = 1;
+      if (pressed(12) || ly < -0.5) dirY = -1;
+      else if (pressed(13) || ly > 0.5) dirY = 1;
+
+      if (dirX !== this.lastMenuDirX || dirY !== this.lastMenuDirY) {
+        if (dirX !== 0) out.navX = dirX;
+        if (dirY !== 0) out.navY = dirY;
+        this.menuRepeatTimer = 0.3;
+        this.lastMenuDirX = dirX;
+        this.lastMenuDirY = dirY;
+      } else if (dirX !== 0 || dirY !== 0) {
+        this.menuRepeatTimer -= dt;
+        if (this.menuRepeatTimer <= 0) {
+          if (dirX !== 0) out.navX = dirX;
+          if (dirY !== 0) out.navY = dirY;
+          this.menuRepeatTimer = 0.13;
+        }
+      }
+
+      if (justPressed(0)) out.confirm = true; // A
+      if (justPressed(1) || justPressed(9)) out.cancel = true; // B / Start
+
+      this.prevGpButtons = gp.buttons.map((b) => b.pressed);
+    }
+
+    return out;
+  }
+
+  public sample(dt: number, screenToWorld: (nx: number, ny: number) => { x: number; y: number }): InputFrame {
     const out = emptyInput();
+    if (this.postMenuGrace > 0) {
+      this.postMenuGrace = Math.max(0, this.postMenuGrace - dt);
+    }
+
+    // Clear stale menu queues while playing
+    this.clearMenuQueues();
 
     // 1. Keyboard movement (normalized so W+D moves at exact 45°, magnitude = 1)
     let kx = 0;
@@ -232,13 +391,13 @@ export class InputManager {
     if (kLen > 0) {
       kx /= kLen;
       ky /= kLen;
-      this.usingGamepad = false;
+      this.setActiveDevice('kbm');
     }
 
     out.moveX = kx;
     out.moveY = ky;
-    out.fire = this.mouseDownLeft || this.keys.has('Space');
-    out.dash = this.pendingDash;
+    out.fire = (this.mouseDownLeft || this.keys.has('Space')) && this.postMenuGrace <= 0;
+    out.dash = this.pendingDash && this.postMenuGrace <= 0;
     out.reload = this.pendingReload;
     out.dropWeapon = this.pendingDrop;
     out.nextWeapon = this.pendingNextWeapon;
@@ -248,8 +407,7 @@ export class InputManager {
     out.perkChoice = this.pendingPerkChoice;
 
     // 2. Gamepad twin-stick polling
-    const gps = navigator.getGamepads?.();
-    const gp = gps ? [...gps].find((g): g is Gamepad => g !== null && g.connected) : undefined;
+    const gp = this.readGamepad();
     if (gp) {
       const deadzone = 0.16;
       const lx = gp.axes[0] ?? 0;
@@ -261,13 +419,8 @@ export class InputManager {
         const scaled = (lMag - deadzone) / (1 - deadzone);
         gx = (lx / lMag) * Math.min(1, scaled);
         gy = (ly / lMag) * Math.min(1, scaled);
-        this.usingGamepad = true;
+        this.setActiveDevice('gamepad');
       }
-      // D-Pad movement support
-      if (gp.buttons[14]?.pressed) gx -= 1;
-      if (gp.buttons[15]?.pressed) gx += 1;
-      if (gp.buttons[12]?.pressed) gy -= 1;
-      if (gp.buttons[13]?.pressed) gy += 1;
       const gLen = Math.hypot(gx, gy);
       if (gLen > 0) {
         out.moveX = gLen > 1 ? gx / gLen : gx;
@@ -280,8 +433,8 @@ export class InputManager {
       if (rMag > 0.2) {
         out.aimX = rx / rMag;
         out.aimY = ry / rMag;
-        this.usingGamepad = true;
-        if (this.gamepadAutoFire && rMag > 0.3) {
+        this.setActiveDevice('gamepad');
+        if (this.gamepadAutoFire && rMag > 0.3 && this.postMenuGrace <= 0) {
           out.fire = true;
         }
       }
@@ -289,14 +442,19 @@ export class InputManager {
       // Edge-triggered gamepad buttons
       const pressed = (idx: number): boolean => !!gp.buttons[idx]?.pressed;
       const justPressed = (idx: number): boolean => pressed(idx) && !this.prevGpButtons[idx];
+      if (gp.buttons.some((b) => b.pressed)) {
+        this.callbacks.onUserGesture();
+        this.setActiveDevice('gamepad');
+      }
 
-      if (pressed(7) || pressed(5)) out.fire = true; // RT / RB
-      if (justPressed(6) || justPressed(4) || justPressed(0)) out.dash = true; // LT / LB / A
+      if (pressed(7) && this.postMenuGrace <= 0) out.fire = true; // RT
+      if ((justPressed(6) || justPressed(0)) && this.postMenuGrace <= 0) out.dash = true; // LT / A
+      if (justPressed(4) || justPressed(14)) out.prevWeapon = true; // LB / D-Pad Left
+      if (justPressed(5) || justPressed(15) || justPressed(3)) out.nextWeapon = true; // RB / D-Pad Right / Y
       if (justPressed(2)) {
         out.reload = true;
         out.pickupInteract = true;
       } // X
-      if (justPressed(3)) out.nextWeapon = true; // Y
       if (justPressed(1)) out.dropWeapon = true; // B
       if (justPressed(9)) this.callbacks.onPauseToggle(); // Start
 
@@ -307,13 +465,15 @@ export class InputManager {
     if (this.touchState.moveX !== 0 || this.touchState.moveY !== 0) {
       out.moveX = this.touchState.moveX;
       out.moveY = this.touchState.moveY;
+      this.setActiveDevice('touch');
     }
     if (this.touchState.aimActive) {
       out.aimX = this.touchState.aimX;
       out.aimY = this.touchState.aimY;
+      this.setActiveDevice('touch');
     }
-    if (this.touchState.fire) out.fire = true;
-    if (this.touchState.dash) {
+    if (this.touchState.fire && this.postMenuGrace <= 0) out.fire = true;
+    if (this.touchState.dash && this.postMenuGrace <= 0) {
       out.dash = true;
       this.touchState.dash = false;
     }

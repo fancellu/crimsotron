@@ -6,6 +6,20 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 
 ---
 
+## Screenshots
+
+| Title Screen (Live Bot Attract Mode) | Elemental Combat (`SHATTER BEAM!` + EMP) |
+| :---: | :---: |
+| ![CRIMSOTRON Title Screen](docs/title-screen.png) | ![Sector 4 Elemental Combat](docs/elemental-combat.png) |
+
+| Final Boss Fight (**OMEGA-TRON**) | Level-Up Perk Selection |
+| :---: | :---: |
+| ![OMEGA-TRON Boss Fight](docs/boss-fight.png) | ![Perk Selection Modal](docs/perk-selection.png) |
+
+*All screenshots captured directly from the live WebGL2/GLSL build driven by the built-in `BalanceBot` (`?bot=1`, `?level=N`, `?holdPerk=1`).*
+
+---
+
 ## Features
 
 - **Crisp Retro-Pixel + GLSL Visuals**: Procedurally painted pixel sprites with multi-frame animations, persistent arena carnage decals (ichor, scorch craters, acid stains, EMP rings, brass shells), emissive bloom, shockwave UV distortion, dynamic 2D lighting, Chrono Time-Slow grading, and toggleable CRT Arcade mode (`F2`).
@@ -18,6 +32,7 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 - **10 Handcrafted Levels + Endless Overdrive**: Easy onboarding in Level 1 (*Boot Sector*) scaling up to the **Overseer Mk.I** mid-boss (Level 5) and **OMEGA-TRON** final boss (Level 10).
 - **Procedural Software Audio**: WebAudio synthesizer with distinct voices for all 8 damage types, explosions, combo chimes, synth llama bleats, and an adaptive lookahead synthwave/chiptune music sequencer that slows down during Time-Slow.
 - **Live Bot Demo & Headless BalanceBot**: Watch the AI play live from the title screen (`F8` to toggle anytime), or run `npm run balance` to execute multi-profile simulations and invariant checks.
+- **Full Keyboard & Controller Dialog Invariant**: Every overlay/dialog (Title, Perk Picker, Pause/Settings, Victory/Game Over) is 100% navigable and actionable with either Keyboard or Controller (with live context-aware `[E]`/`[X]`/`[LB]`/`[RB]`/`[B]` prompts and visible on-screen owned-perk badges).
 
 ---
 
@@ -25,15 +40,16 @@ Zero external image or sound assets — every pixel sprite, floor texture, shade
 
 | Action | Mouse & Keyboard | Gamepad (Twin-Stick) | Touch Screen |
 | :--- | :--- | :--- | :--- |
-| **Move** | `W` `A` `S` `D` or Arrow Keys *(normalized diagonals — `W+D` moves at exact 45°)* | Left Stick / D-Pad | Left Floating Thumbstick |
+| **Move** | `W` `A` `S` `D` or Arrow Keys *(normalized diagonals — `W+D` moves at exact 45°)* | Left Stick | Left Floating Thumbstick |
 | **Aim** | Mouse Pointer | Right Stick | Right Twin-Stick Pad |
-| **Fire** | Left Click / `Space` | `RT` / `RB` *(or Right Stick past threshold)* | Drag Right Pad |
-| **Phase Dash** | `Shift` / Right Click | `LT` / `LB` / `A` | `DASH` Button |
+| **Fire** | Left Click / `Space` | `RT` *(or Right Stick past threshold)* | Drag Right Pad |
+| **Phase Dash** | `Shift` / Right Click | `LT` / `A` | `DASH` Button |
 | **Reload** | `R` | `X` | `RELOAD` Button |
 | **Drop Weapon** | `G` / `Q` | `B` | `DROP` Button |
 | **Swap Crate** | `E` | `X` (near crate) | `SWAP` Button |
-| **Select Weapon** | `1` `2` `3` / Mouse Wheel | `Y` (cycle) | Tap Weapon Slot |
-| **Pick Perk** | `1` `2` `3` `4` / Click | D-Pad + `A` | Tap Perk Card |
+| **Select Weapon** | `1` `2` `3` (or Numpad) / Mouse Wheel | `LB` / `RB` / `D-Pad ◀ ▶` / `Y` | Tap Weapon Slot |
+| **Menus / Dialogs** | `Arrows` / `WASD` / `Tab` + `Enter` / `Space` (`Esc` back) | `L-Stick` / `D-Pad` + `A` confirm (`B` / `Start` back) | Tap Buttons |
+| **Pick Perk** | `1`–`4` / `Arrows` + `Enter` / Click | `D-Pad` / `L-Stick` + `A` | Tap Perk Card |
 | **Pause** | `P` / `Esc` | `Start` | Pause Button |
 | **Mute / CRT / Bot** | `M` / `F2` / `F8` | — | Pause Menu Settings |
 

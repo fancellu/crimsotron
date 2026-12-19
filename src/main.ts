@@ -7,6 +7,7 @@ import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { GameSim } from './sim/GameSim';
 import { FIXED_DT, type GameMode } from './sim/types';
 import { HudController, type ScreenState } from './ui/HudController';
+import { MenuNavigator } from './ui/MenuNavigator';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const renderer = new WebGLRenderer(canvas);
@@ -31,17 +32,67 @@ function syncSettings(): void {
   );
 }
 
-function startNewRun(mode: GameMode, withBot: boolean): void {
+const params = new URLSearchParams(window.location.search);
+const paramBot = params.get('bot') === '1';
+const rawLevel = Number(params.get('level') ?? '0');
+const paramLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(10, Math.floor(rawLevel)) : 1;
+const paramHoldPerk = params.get('holdPerk') === '1';
+
+function equipDemoLoadout(targetSim: GameSim, level: number): void {
+  if (level <= 1) return;
+  const p = targetSim.player;
+  if (level >= 8) {
+    p.slots[0] = targetSim.makeWeaponSlot('napalm_launcher');
+    p.slots[1] = targetSim.makeWeaponSlot('helios_rail');
+    p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
+    p.activeSlot = 2;
+    p.perks.pyromaniac = 1;
+    p.perks.high_voltage = 1;
+    p.perks.trigger_happy = 1;
+    p.perks.thick_skinned = 1;
+    p.maxHp = 135;
+    p.hp = 135;
+    p.shield = 60;
+    p.xpLevel = 8;
+  } else if (level >= 4) {
+    p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
+    p.slots[1] = targetSim.makeWeaponSlot('arc_tesla');
+    p.slots[2] = targetSim.makeWeaponSlot('emp_disruptor');
+    p.activeSlot = 1;
+    p.perks.high_voltage = 1;
+    p.perks.emp_overcharge = 1;
+    p.perks.trigger_happy = 1;
+    p.xpLevel = 5;
+  } else {
+    p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
+    p.slots[1] = targetSim.makeWeaponSlot('acid_sprayer');
+    p.slots[2] = targetSim.makeWeaponSlot('dragonbreath');
+    p.activeSlot = 0;
+    p.perks.fast_loader = 1;
+    p.xpLevel = 3;
+  }
+}
+
+function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1): void {
   currentMode = mode;
   botDemoActive = withBot;
   paused = false;
   const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-  sim = new GameSim({ seed, mode });
+  sim = new GameSim({ seed, mode, startLevel });
+  equipDemoLoadout(sim, startLevel);
   demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
   renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
   screen = 'playing';
   music.setPlaying(true);
-  hud.showBanner(`SECTOR 1`, sim.levelDef.name, 2.2, false);
+  hud.showBanner(`SECTOR ${startLevel}`, sim.levelDef.name, 2.2, sim.levelDef.isBoss);
+  if (paramHoldPerk && withBot) {
+    // Queue a perk pick after a moment so the modal pops up over active Sector combat
+    setTimeout(() => {
+      if (screen === 'playing' && sim.phase === 'playing') {
+        sim.grantXp(sim.player.nextXp);
+      }
+    }, 3200);
+  }
 }
 
 function returnToTitle(): void {
@@ -68,6 +119,7 @@ const input = new InputManager(canvas, {
       paused = false;
       screen = 'playing';
       music.setPlaying(true);
+      input.beginPostMenuGrace(0.2);
     }
   },
   onMuteToggle: () => {
@@ -120,7 +172,11 @@ const hud = new HudController({
     hud.showBanner(`SECTOR ${sim.levelNumber}`, sim.levelDef.name, 2.2, sim.levelDef.isBoss);
   },
   onSelectPerk: (idx) => {
-    input.queuePerkChoice(idx);
+    input.beginPostMenuGrace(0.22);
+    sim.applyPerkChoice(idx);
+    if (sim.phase === 'playing') {
+      screen = 'playing';
+    }
   },
   onSelectWeaponSlot: (idx) => {
     input.queueWeaponSlot(idx);
@@ -153,6 +209,24 @@ const hud = new HudController({
 
 syncSettings();
 
+const menuNav = new MenuNavigator({
+  onCancel: () => {
+    if (screen === 'paused') {
+      paused = false;
+      screen = 'playing';
+      music.setPlaying(true);
+      input.beginPostMenuGrace(0.22);
+    }
+  },
+  onActivate: () => {
+    input.beginPostMenuGrace(0.24);
+  },
+});
+
+if (paramBot) {
+  startNewRun('campaign', true, paramLevel);
+}
+
 window.addEventListener('resize', () => {
   renderer.resize(window.innerWidth, window.innerHeight);
 });
@@ -173,17 +247,16 @@ function frame(now: number): void {
       while (accumulator >= FIXED_DT) {
         accumulator -= FIXED_DT;
 
-        const frameInput =
-          screen === 'title' || botDemoActive
-            ? demoBot.decide(sim, FIXED_DT)
-            : input.sample((nx, ny) => renderer.scene.screenToWorld(nx, ny));
+        const isBotTurn = screen === 'title' || (botDemoActive && !(paramHoldPerk && screen === 'perk'));
+        const frameInput = isBotTurn
+          ? demoBot.decide(sim, FIXED_DT)
+          : screen === 'playing'
+            ? input.sample(FIXED_DT, (nx, ny) => renderer.scene.screenToWorld(nx, ny))
+            : demoBot.decide(sim, FIXED_DT);
 
-        // Let human also click/press perk keys immediately
-        if (screen === 'perk' && !botDemoActive) {
-          const humanPerk = input.sample((nx, ny) => renderer.scene.screenToWorld(nx, ny));
-          if (humanPerk.perkChoice !== null) {
-            frameInput.perkChoice = humanPerk.perkChoice;
-          }
+        // During human perk selection, don't let the bot auto-pick perks; MenuNavigator handles it cleanly!
+        if (screen === 'perk' && (!botDemoActive || paramHoldPerk)) {
+          frameInput.perkChoice = null;
         }
 
         const events = sim.step(FIXED_DT, frameInput);
@@ -230,8 +303,16 @@ function frame(now: number): void {
     }
   }
 
-  renderer.render(sim, screen === 'playing' && !botDemoActive);
-  hud.update(sim, screen, botDemoActive && screen !== 'title', rawDt);
+  renderer.render(sim, screen === 'playing' && !botDemoActive, input.activeDevice);
+  hud.update(sim, screen, botDemoActive && screen !== 'title', rawDt, input.activeDevice);
+
+  // Universal dialog navigation invariant: EVERY dialog is usable via keyboard & controller
+  if (screen !== 'playing') {
+    const menuIn = input.pollMenuInput(rawDt);
+    menuNav.update(hud.getActiveOverlayElement(screen), menuIn);
+  } else {
+    menuNav.clearFocus();
+  }
 
   requestAnimationFrame(frame);
 }

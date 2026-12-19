@@ -4,7 +4,7 @@ import { runBalanceSuite } from '../src/sim/bot/Runner';
 
 describe('BalanceBot regression gates', () => {
   it('passes invariants, L1 accessibility, skill gradient, ablations, and damage coverage', () => {
-    const { summaries, results, totalDamageByType } = runBalanceSuite(6);
+    const { summaries, results, totalDamageByType } = runBalanceSuite(8);
 
     const invariantViolations = results.flatMap((r) => r.invariantErrors);
     expect(invariantViolations).toEqual([]);

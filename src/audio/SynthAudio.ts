@@ -158,6 +158,13 @@ export class SynthAudio {
             this.playArpeggio([587, 784, 1046], 0.048, 'triangle', 0.18);
           }
           break;
+        case 'abduct_start':
+          this.playArpeggio(ev.byBrain ? [660, 494, 660] : [520, 420], 0.055, 'square', 0.13);
+          break;
+        case 'abduct_freed':
+          this.playArpeggio([440, 587, 880], 0.045, 'triangle', 0.16);
+          break;
+        case 'abduct_lost':
         case 'convert':
           this.playTone(620, 140, 0.24, 'sawtooth', 0.2);
           break;

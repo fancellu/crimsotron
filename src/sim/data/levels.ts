@@ -58,6 +58,7 @@ export const LEVELS: readonly LevelDef[] = [
     groups: [
       { enemy: 'grunt', count: 12, delay: 0.3, interval: 0.42, edge: 'any' },
       { enemy: 'swarmer', count: 16, delay: 2.8, interval: 0.28, edge: 'sides' },
+      { enemy: 'brain', count: 1, delay: 3.5, interval: 1.0, edge: 'corners' },
       { enemy: 'grunt', count: 10, delay: 7.5, interval: 0.42, edge: 'top' },
     ],
   },
@@ -76,6 +77,7 @@ export const LEVELS: readonly LevelDef[] = [
     groups: [
       { enemy: 'electrode', count: 4, delay: 0.1, interval: 0.15, edge: 'any' },
       { enemy: 'grunt', count: 12, delay: 0.3, interval: 0.4, edge: 'any' },
+      { enemy: 'brain', count: 2, delay: 2.2, interval: 4.0, edge: 'corners' },
       { enemy: 'hulk', count: 4, delay: 1.5, interval: 1.9, edge: 'sides' },
       { enemy: 'swarmer', count: 16, delay: 6.0, interval: 0.28, edge: 'any' },
     ],
