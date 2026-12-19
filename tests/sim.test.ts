@@ -269,4 +269,54 @@ describe('GameSim core mechanics', () => {
     for (let i = 0; i < 10; i++) sim.step(FIXED_DT, emptyInput());
     expect(chaser.vy).toBeGreaterThan(5);
   });
+
+  it('Track B: executes all 6 legendary Crimsonland power-ups', () => {
+    const sim = new GameSim({ seed: 401 });
+    sim.enemies = [];
+    sim.spawns = [];
+
+    // 1. Reflex Boost: free ammo + timeSlowFactor active + duration stacking
+    const slot = sim.getActiveSlot();
+    slot.clip = 2;
+    sim.collectPowerup('reflex_boost', sim.player.x, sim.player.y);
+    expect(slot.clip).toBe(slot.maxClip);
+    sim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(slot.clip).toBe(slot.maxClip); // free ammo!
+    expect(sim.timeSlowFactor).toBeGreaterThan(0.5);
+
+    // 2. Fireblast: 16 radial shots
+    const beforeProj = sim.projectiles.length;
+    sim.collectPowerup('fireblast', sim.player.x, sim.player.y);
+    expect(sim.projectiles.length).toBeGreaterThanOrEqual(beforeProj + 16);
+
+    // 3. Shock Chain: hits enemies
+    const e1 = sim.spawnEnemy('hulk', 'any', 200, 200);
+    const e2 = sim.spawnEnemy('hulk', 'any', 900, 600);
+    const hp1 = e1.hp;
+    const hp2 = e2.hp;
+    sim.collectPowerup('shock_chain', sim.player.x, sim.player.y);
+    expect(e1.hp).toBeLessThan(hp1);
+    expect(e2.hp).toBeLessThan(hp2);
+
+    // 4. Freeze: immobilizes enemy and emits shatter on kill
+    sim.collectPowerup('freeze', sim.player.x, sim.player.y);
+    expect(sim.player.freezeTimer).toBeGreaterThan(0);
+
+    // 5. Energizer: touching non-boss eats it instantly (clear perk modal from earlier XP)
+    sim.player.pendingPerks = 0;
+    sim.phase = 'playing';
+    sim.player.invulnTimer = 0;
+    const victim = sim.spawnEnemy('grunt', 'any', sim.player.x + 8, sim.player.y);
+    const startKills = sim.player.kills;
+    sim.collectPowerup('energizer', sim.player.x, sim.player.y);
+    sim.step(FIXED_DT, emptyInput());
+    expect(sim.player.kills).toBeGreaterThan(startKills);
+    void victim;
+
+    // 6. Nuke: deals radial blast + stray shrapnel
+    const nukeTarget = sim.spawnEnemy('hulk', 'any', sim.player.x + 80, sim.player.y);
+    const preNukeHp = nukeTarget.hp;
+    sim.collectPowerup('nuke', sim.player.x, sim.player.y);
+    expect(nukeTarget.hp).toBeLessThan(preNukeHp);
+  });
 });

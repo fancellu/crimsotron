@@ -229,6 +229,9 @@ export class HudController {
     if (p.doubleXpTimer > 0) buffs.push(`<span class="buff purple">2X XP ${p.doubleXpTimer.toFixed(1)}s</span>`);
     if (p.hotSwapTimer > 0) buffs.push(`<span class="buff cyan">HOT SWAP ${p.hotSwapTimer.toFixed(1)}s</span>`);
     if (p.shepherdTimer > 0) buffs.push(`<span class="buff green">SHEPHERD ${p.shepherdTimer.toFixed(1)}s</span>`);
+    if (p.reflexBoostTimer > 0) buffs.push(`<span class="buff purple">REFLEX ${p.reflexBoostTimer.toFixed(1)}s</span>`);
+    if (p.freezeTimer > 0) buffs.push(`<span class="buff cyan">FREEZE ${p.freezeTimer.toFixed(1)}s</span>`);
+    if (p.energizerTimer > 0) buffs.push(`<span class="buff gold">ENERGIZER ${p.energizerTimer.toFixed(1)}s</span>`);
     this.buffsEl.innerHTML = buffs.join('');
 
     // Owned perks chips (on HUD + inside Pause menu)

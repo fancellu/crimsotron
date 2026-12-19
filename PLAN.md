@@ -179,7 +179,7 @@ Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
 ## 10. Crimsonland Deep-Dive Upgrades (Step-by-Step)
 
 - [x] **Track A — Combat Feel**: 85% flanking curl-in enemy steering, dynamic accuracy bloom crosshair + `Sharpshooter` laser sight, and rare glowing elite variants (`crimson` / `cobalt` / `gold`).
-- [ ] **Track B — Legendary Power-Ups**: Reflex Boost, Freeze (shatter!), Fireblast, Shock Chain, Energizer, Nuke, duration stacking & slow-mo buff drain.
+- [x] **Track B — Legendary Power-Ups**: Reflex Boost, Freeze (shatter!), Fireblast, Shock Chain, Energizer, Nuke, duration stacking & slow-mo buff drain.
 - [ ] **Track C — Signature Weird Weapons**: Shrinkifier 5K, Splitter Gun, Seeker Swarm, and snowballing piercing pool on Helios Rail.
 - [ ] **Track D — Rule-Bending Perks**: Radioactive, Plaguebearer, Evil Eyes, Pyrokinetic, Long Distance Runner, Mr. Melee, Man Bomb.
 - [ ] **Track E — Modes & High Scores**: True Survival mode, Rush mode, and persistent `localStorage` High Scores dialog.

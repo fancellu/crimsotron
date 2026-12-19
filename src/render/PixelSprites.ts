@@ -645,6 +645,78 @@ export class PixelSprites {
         ],
         { c: '#22f3ff', w: '#ffffff' }
       ),
+      reflex_boost: buildSprite(
+        [
+          'pppppppp',
+          '.pwbbwp.',
+          '..pwwp..',
+          '...bb...',
+          '..pwwp..',
+          '.pwbbwp.',
+          'pppppppp',
+        ],
+        { p: '#b46cff', w: '#ffffff', b: '#22f3ff' }
+      ),
+      freeze: buildSprite(
+        [
+          '...cc...',
+          'c.cwwc.c',
+          '.cwbbwc.',
+          'cwbwwbwc',
+          '.cwbbwc.',
+          'c.cwwc.c',
+          '...cc...',
+        ],
+        { c: '#7dd3fc', w: '#e0f2fe', b: '#38bdf8' }
+      ),
+      fireblast: buildSprite(
+        [
+          'r..oo..r',
+          '.oyyyyo.',
+          '.oywwyo.',
+          'ooywwyoo',
+          '.oywwyo.',
+          '.oyyyyo.',
+          'r..oo..r',
+        ],
+        { r: '#dc2626', o: '#ff6a1a', y: '#ffe875', w: '#ffffff' }
+      ),
+      shock_chain: buildSprite(
+        [
+          '..cccc..',
+          '..cwwc..',
+          '.cwwcc..',
+          'cwwwwwwc',
+          '..ccwwc.',
+          '..cwwc..',
+          '..cccc..',
+        ],
+        { c: '#69c8ff', w: '#ffffff' }
+      ),
+      energizer: buildSprite(
+        [
+          '..yyyy..',
+          '.yywwyy.',
+          'yyyyyyy.',
+          'yyyyy...',
+          'yyyyyyy.',
+          '.yywwyy.',
+          '..yyyy..',
+        ],
+        { y: '#ffe875', w: '#ffffff' }
+      ),
+      nuke: buildSprite(
+        [
+          '.rrrrrr.',
+          'ryyyyyyr',
+          'ryryyryr',
+          'ryywwyyr',
+          'ryryyryr',
+          'ryyyyyyr',
+          '.rrrrrr.',
+        ],
+        { r: '#ff2a6d', y: '#ff9f1c', w: '#ffffff' }
+      ),
     };
   }
 }

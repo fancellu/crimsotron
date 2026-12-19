@@ -272,6 +272,25 @@ export class CanvasScene {
           });
           break;
         }
+        case 'shatter': {
+          this.spawnBurst(ev.x, ev.y, 16, '#7dd3fc', 165, 0.45, true);
+          this.spawnBurst(ev.x, ev.y, 8, '#e0f2fe', 140, 0.38, true);
+          break;
+        }
+        case 'energizer_eat': {
+          this.spawnBurst(ev.x, ev.y, 14, '#ffe875', 145, 0.38, true);
+          this.texts.push({
+            x: ev.x,
+            y: ev.y - 14,
+            vy: -36,
+            text: `CHOMP! +${ev.points}`,
+            color: '#ffe875',
+            life: 0.85,
+            maxLife: 0.85,
+            scale: 1.1,
+          });
+          break;
+        }
         case 'pickup': {
           this.texts.push({
             x: ev.x,
@@ -673,6 +692,13 @@ export class CanvasScene {
         eCtx.arc(px, py, e.radius * scale + 4, 0, Math.PI * 2);
         eCtx.stroke();
       }
+      if (sim.player.freezeTimer > 0 && !isBoss) {
+        sCtx.fillStyle = 'rgba(125, 211, 252, 0.35)';
+        sCtx.fillRect(px - dw / 2, py - dh / 2, dw, dh);
+        eCtx.strokeStyle = '#7dd3fc';
+        eCtx.lineWidth = 1.5;
+        eCtx.strokeRect(px - dw / 2, py - dh / 2, dw, dh);
+      }
       if (e.poisonStacks > 0) {
         for (let k = 0; k < e.poisonStacks; k++) {
           sCtx.fillStyle = '#42e66a';
@@ -745,6 +771,19 @@ export class CanvasScene {
       eCtx.strokeStyle = '#38bdf8';
       eCtx.beginPath();
       eCtx.arc(ppx, ppy, 12, 0, Math.PI * 2);
+      eCtx.stroke();
+    }
+    if (p.energizerTimer > 0) {
+      const pulse = 13 + Math.sin(sim.time * 18) * 2;
+      sCtx.strokeStyle = '#ffe875';
+      sCtx.lineWidth = 2;
+      sCtx.beginPath();
+      sCtx.arc(ppx, ppy, pulse, 0, Math.PI * 2);
+      sCtx.stroke();
+      eCtx.strokeStyle = '#ffe875';
+      eCtx.lineWidth = 2.5;
+      eCtx.beginPath();
+      eCtx.arc(ppx, ppy, pulse, 0, Math.PI * 2);
       eCtx.stroke();
     }
 

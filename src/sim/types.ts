@@ -58,7 +58,19 @@ export type WeaponId =
   | 'napalm_launcher'
   | 'stormcaster';
 
-export type PowerupId = 'medkit' | 'overdrive' | 'shield' | 'fire_bullets' | 'double_xp' | 'emp_nuke';
+export type PowerupId =
+  | 'medkit'
+  | 'overdrive'
+  | 'shield'
+  | 'fire_bullets'
+  | 'double_xp'
+  | 'emp_nuke'
+  | 'reflex_boost'
+  | 'freeze'
+  | 'fireblast'
+  | 'shock_chain'
+  | 'energizer'
+  | 'nuke';
 
 export type SynergyId = 'toxic_blast' | 'electrolysis' | 'shatter_beam' | 'execution';
 
@@ -168,6 +180,9 @@ export interface PlayerState {
   fireBulletsTimer: number;
   doubleXpTimer: number;
   shepherdTimer: number;
+  reflexBoostTimer: number;
+  freezeTimer: number;
+  energizerTimer: number;
   ionNovaCooldown: number;
   regenAccum: number;
   kills: number;
@@ -397,6 +412,8 @@ export type SimEvent =
   | { type: 'fire'; x: number; y: number; angle: number; weaponId: WeaponId; damageType: DamageType }
   | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId }
   | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
+  | { type: 'shatter'; x: number; y: number }
+  | { type: 'energizer_eat'; x: number; y: number; points: number }
   | { type: 'combo'; x: number; y: number; synergy: SynergyId; label: string; color: string }
   | { type: 'shockwave'; x: number; y: number; maxRadius: number; strength: number; color: string; emp?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; damageType: DamageType }

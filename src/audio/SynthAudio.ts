@@ -168,6 +168,13 @@ export class SynthAudio {
         case 'convert':
           this.playTone(620, 140, 0.24, 'sawtooth', 0.2);
           break;
+        case 'shatter':
+          this.playArpeggio([1320, 1760, 2200], 0.025, 'triangle', 0.14);
+          this.playNoise(0.09, 4200, 0.14, 'highpass');
+          break;
+        case 'energizer_eat':
+          this.playTone(320, 880, 0.09, 'square', 0.18);
+          break;
         case 'player_hurt':
           this.playTone(ev.shielded ? 480 : 190, ev.shielded ? 220 : 65, 0.2, 'sawtooth', 0.28);
           this.playNoise(0.11, ev.shielded ? 1800 : 600, 0.2);

@@ -155,6 +155,9 @@ export class GameSim {
       fireBulletsTimer: 0,
       doubleXpTimer: 0,
       shepherdTimer: 0,
+      reflexBoostTimer: 0,
+      freezeTimer: 0,
+      energizerTimer: 0,
       ionNovaCooldown: 0,
       regenAccum: 0,
       kills: 0,
@@ -531,19 +534,29 @@ export class GameSim {
       }
       if (slowedCount > 0) f = Math.max(f, Math.min(0.45, 0.14 * slowedCount));
     }
+    if (this.player.reflexBoostTimer > 0) {
+      const ramp = Math.min(1, this.player.reflexBoostTimer / 1.0);
+      f = Math.max(f, 0.55 + 0.35 * ramp);
+    }
     return clamp(f, 0, 1);
   }
 
   private updatePlayerTimers(dt: number): void {
     const p = this.player;
+    if (p.reflexBoostTimer > 0) p.reflexBoostTimer = Math.max(0, p.reflexBoostTimer - dt);
+    // Track B: during Reflex Boost, all other timed buff timers decay in slow motion (0.5x)
+    const buffDt = p.reflexBoostTimer > 0 ? dt * 0.5 : dt;
+
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
     if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-    if (p.hotSwapTimer > 0) p.hotSwapTimer = Math.max(0, p.hotSwapTimer - dt);
-    if (p.overdriveTimer > 0) p.overdriveTimer = Math.max(0, p.overdriveTimer - dt);
-    if (p.fireBulletsTimer > 0) p.fireBulletsTimer = Math.max(0, p.fireBulletsTimer - dt);
-    if (p.doubleXpTimer > 0) p.doubleXpTimer = Math.max(0, p.doubleXpTimer - dt);
-    if (p.shepherdTimer > 0) p.shepherdTimer = Math.max(0, p.shepherdTimer - dt);
+    if (p.hotSwapTimer > 0) p.hotSwapTimer = Math.max(0, p.hotSwapTimer - buffDt);
+    if (p.overdriveTimer > 0) p.overdriveTimer = Math.max(0, p.overdriveTimer - buffDt);
+    if (p.fireBulletsTimer > 0) p.fireBulletsTimer = Math.max(0, p.fireBulletsTimer - buffDt);
+    if (p.doubleXpTimer > 0) p.doubleXpTimer = Math.max(0, p.doubleXpTimer - buffDt);
+    if (p.shepherdTimer > 0) p.shepherdTimer = Math.max(0, p.shepherdTimer - buffDt);
+    if (p.freezeTimer > 0) p.freezeTimer = Math.max(0, p.freezeTimer - buffDt);
+    if (p.energizerTimer > 0) p.energizerTimer = Math.max(0, p.energizerTimer - buffDt);
     if (p.ionNovaCooldown > 0) p.ionNovaCooldown = Math.max(0, p.ionNovaCooldown - dt);
     if (p.rescueComboTimer > 0) {
       p.rescueComboTimer = Math.max(0, p.rescueComboTimer - dt);
@@ -613,7 +626,8 @@ export class GameSim {
     const speedMult =
       (1 + this.perkLevel('dodger') * 0.12) *
       (p.overdriveTimer > 0 ? 1.28 : 1) *
-      (p.shepherdTimer > 0 ? 1.2 : 1);
+      (p.shepherdTimer > 0 ? 1.2 : 1) *
+      (p.reflexBoostTimer > 0 ? 0.85 : 1);
     const maxSpeed = baseSpeed * speedMult;
 
     if (p.dashTimer > 0) {
@@ -833,7 +847,10 @@ export class GameSim {
       (p.overdriveTimer > 0 ? 1.38 : 1) *
       (p.hotSwapTimer > 0 ? 1.25 : 1);
     slot.fireCooldown = 1 / (def.fireRate * rofMult);
-    slot.clip--;
+    // Reflex Boost grants free ammo while active!
+    if (p.reflexBoostTimer <= 0) {
+      slot.clip--;
+    }
     slot.shotCounter++;
 
     const muzzleX = p.x + Math.cos(p.aimAngle) * (p.radius + 9);
@@ -1535,12 +1552,16 @@ export class GameSim {
       if (i >= this.projectiles.length) continue;
       const pr = this.projectiles[i]!;
 
-      // Enemy projectiles slow down inside time-dilation bubbles
+      // Enemy projectiles slow down inside time-dilation bubbles and during Reflex Boost
       let moveScale = 1;
       if (pr.owner === 'enemy') {
+        if (p.reflexBoostTimer > 0) {
+          const ramp = Math.min(1, p.reflexBoostTimer / 1.0);
+          moveScale = Math.min(moveScale, 1 - 0.65 * ramp);
+        }
         for (const h of this.hazards) {
           if (h.kind === 'timeslow' && distSq(pr.x, pr.y, h.x, h.y) <= h.radius * h.radius) {
-            moveScale = 0.35;
+            moveScale = Math.min(moveScale, 0.35);
             break;
           }
         }
@@ -1910,6 +1931,10 @@ export class GameSim {
       this.emit({ type: 'explosion', x: e.x, y: e.y, radius: 180, damageType: 'fire' });
     }
 
+    if (this.player.freezeTimer > 0 && !isBoss) {
+      this.emit({ type: 'shatter', x: e.x, y: e.y });
+    }
+
     // Electrode mine detonates on death
     if (e.type === 'electrode') {
       const r = 82;
@@ -1942,7 +1967,11 @@ export class GameSim {
     // XP drop
     this.spawnXpGem(e.x, e.y, e.xp);
 
-    // Weapon & power-up drop chances (elites guarantee a drop!)
+    // Weapon & power-up drop chances (elites guarantee a drop; smart pistol drop boost early on!)
+    const onlyHasPistol =
+      this.player.slots.filter((s) => s !== null).length === 1 &&
+      this.getActiveSlot().weaponId === 'pulse_pistol';
+    const wDropChance = this.levelNumber === 1 ? (onlyHasPistol ? 0.26 : 0.14) : this.levelNumber === 2 && onlyHasPistol ? 0.26 : 0.085;
     if (isBoss) {
       this.spawnPowerup('medkit', e.x - 24, e.y);
       if (!this.pistolOnly) {
@@ -1954,9 +1983,9 @@ export class GameSim {
       } else {
         this.spawnPowerup(this.rollPowerup(), e.x, e.y);
       }
-    } else if (!this.pistolOnly && this.rng.chance(this.levelNumber === 1 ? 0.14 : 0.085)) {
+    } else if (!this.pistolOnly && this.rng.chance(wDropChance)) {
       this.spawnWeaponPickup(this.rollWeaponDrop(), e.x, e.y, 0);
-    } else if (this.rng.chance(0.065)) {
+    } else if (this.rng.chance(0.08)) {
       this.spawnPowerup(this.rollPowerup(), e.x, e.y);
     }
   }
@@ -1976,14 +2005,20 @@ export class GameSim {
 
   private rollPowerup(): PowerupId {
     const needHeal = this.player.hp < this.player.maxHp * 0.65;
-    if (needHeal && this.rng.chance(0.55)) return 'medkit';
+    if (needHeal && this.rng.chance(0.45)) return 'medkit';
     const roll = this.rng.next();
-    if (roll < 0.28) return 'medkit';
-    if (roll < 0.45) return 'overdrive';
-    if (roll < 0.62) return 'shield';
-    if (roll < 0.78) return 'fire_bullets';
-    if (roll < 0.90) return 'double_xp';
-    return 'emp_nuke';
+    if (roll < 0.16) return 'medkit';
+    if (roll < 0.27) return 'overdrive';
+    if (roll < 0.37) return 'shield';
+    if (roll < 0.46) return 'fire_bullets';
+    if (roll < 0.55) return 'double_xp';
+    if (roll < 0.64) return 'emp_nuke';
+    if (roll < 0.72) return 'reflex_boost';
+    if (roll < 0.80) return 'freeze';
+    if (roll < 0.87) return 'fireblast';
+    if (roll < 0.93) return 'shock_chain';
+    if (roll < 0.985) return 'nuke';
+    return 'energizer';
   }
 
   private updateEnemies(dt: number): void {
@@ -2013,20 +2048,37 @@ export class GameSim {
         if (e.poisonTimer === 0) e.poisonStacks = 0;
       }
 
-      const stunned = e.empStunTimer > 0;
-      const slowMult = e.slowTimer > 0 ? 0.45 : 1;
+      const isBoss = e.tags.includes('boss');
+      const frozen = p.freezeTimer > 0 && !isBoss;
+      const stunned = e.empStunTimer > 0 || frozen;
+      const reflexMult =
+        p.reflexBoostTimer > 0 ? 1 - 0.65 * Math.min(1, p.reflexBoostTimer / 1.0) : 1;
+      const slowMult =
+        (e.slowTimer > 0 ? 0.45 : 1) *
+        (p.freezeTimer > 0 && isBoss ? 0.35 : 1) *
+        reflexMult;
       const moveDt = dt * (stunned ? 0 : slowMult);
 
       if (!stunned) {
-        this.updateEnemyAi(e, moveDt);
+        if (p.energizerTimer > 0 && !isBoss && e.maxHp < 400 && e.speed > 0) {
+          // Flee from energized player!
+          const fx = e.x - p.x;
+          const fy = e.y - p.y;
+          const fd = Math.hypot(fx, fy) || 1;
+          e.vx += ((fx / fd) * e.speed * 1.1 - e.vx) * Math.min(1, moveDt * 6);
+          e.vy += ((fy / fd) * e.speed * 1.1 - e.vy) * Math.min(1, moveDt * 6);
+        } else {
+          this.updateEnemyAi(e, moveDt);
+        }
       } else {
-        e.vx *= 0.85;
-        e.vy *= 0.85;
+        e.vx *= 0.82;
+        e.vy *= 0.82;
       }
 
       // Apply knockback & velocity
-      e.x = clamp(e.x + e.vx * dt * (e.slowTimer > 0 ? 0.55 : 1), ARENA_MARGIN + e.radius, WORLD_W - ARENA_MARGIN - e.radius);
-      e.y = clamp(e.y + e.vy * dt * (e.slowTimer > 0 ? 0.55 : 1), ARENA_MARGIN + e.radius, WORLD_H - ARENA_MARGIN - e.radius);
+      const velScale = (e.slowTimer > 0 ? 0.55 : 1) * (frozen ? 0 : reflexMult);
+      e.x = clamp(e.x + e.vx * dt * velScale, ARENA_MARGIN + e.radius, WORLD_W - ARENA_MARGIN - e.radius);
+      e.y = clamp(e.y + e.vy * dt * velScale, ARENA_MARGIN + e.radius, WORLD_H - ARENA_MARGIN - e.radius);
 
       // Soft separation between enemies so hordes read cleanly
       if (e.speed > 0 && !e.tags.includes('boss')) {
@@ -2051,9 +2103,22 @@ export class GameSim {
         }
       }
 
-      // Contact damage with player
+      // Contact damage with player (or Energizer chomp!)
       const hitR = e.radius + p.radius - 2;
       if (distSq(e.x, e.y, p.x, p.y) <= hitR * hitR) {
+        if (p.energizerTimer > 0 && !e.tags.includes('boss')) {
+          if (e.maxHp < 400) {
+            const pts = e.score * 2;
+            p.score += pts;
+            this.grantXp(e.xp * 2);
+            this.emit({ type: 'energizer_eat', x: e.x, y: e.y, points: pts });
+            this.killEnemy(e, 'lightning');
+          }
+          continue;
+        }
+        if (p.freezeTimer > 0 && !e.tags.includes('boss')) {
+          continue; // Frozen enemies cannot bite you
+        }
         this.hurtPlayer(e.damage, e.type);
         if (e.type === 'electrode') {
           this.killEnemy(e, 'fire');
@@ -2613,34 +2678,146 @@ export class GameSim {
     return false;
   }
 
-  private collectPowerup(id: PowerupId, x: number, y: number): void {
+  public collectPowerup(id: PowerupId, x: number, y: number): void {
     const p = this.player;
     const durMult = 1 + this.perkLevel('bonus_magnet') * 0.3;
+    const stackTimer = (cur: number, add: number): number => Math.min(20, cur + add * durMult);
+
     switch (id) {
       case 'medkit':
         p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.32));
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '+MEDKIT', color: '#4ade80' });
         break;
       case 'overdrive':
-        p.overdriveTimer = Math.max(p.overdriveTimer, 8.5 * durMult);
+        p.overdriveTimer = stackTimer(p.overdriveTimer, 8.5);
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'OVERDRIVE!', color: '#facc15' });
         break;
       case 'shield':
         p.shield = p.maxShield;
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '+SHIELD', color: '#38bdf8' });
         break;
-      case 'fire_bullets':
-        p.fireBulletsTimer = Math.max(p.fireBulletsTimer, 7.5 * durMult);
+      case 'fire_bullets': {
+        p.fireBulletsTimer = stackTimer(p.fireBulletsTimer, 7.5);
+        const active = this.getActiveSlot();
+        active.clip = active.maxClip;
+        active.reloadTimer = 0;
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'FIRE BULLETS!', color: '#ff6a1a' });
         break;
+      }
       case 'double_xp':
-        p.doubleXpTimer = Math.max(p.doubleXpTimer, 10 * durMult);
+        p.doubleXpTimer = stackTimer(p.doubleXpTimer, 10);
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '2X XP!', color: '#c084fc' });
         break;
       case 'emp_nuke':
         this.triggerEmpExplosion(p.x, p.y, 440, 115);
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'EMP NOVA!', color: '#22f3ff' });
         break;
+      case 'reflex_boost': {
+        p.reflexBoostTimer = stackTimer(p.reflexBoostTimer, 6.5);
+        const active = this.getActiveSlot();
+        active.clip = active.maxClip;
+        active.reloadTimer = 0;
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'REFLEX BOOST!', color: '#b46cff' });
+        break;
+      }
+      case 'freeze':
+        p.freezeTimer = stackTimer(p.freezeTimer, 4.5);
+        this.spawnShockwave(p.x, p.y, 320, 0.03, '#7dd3fc', false);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'FREEZE!', color: '#7dd3fc' });
+        break;
+      case 'fireblast': {
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'FIREBLAST!', color: '#ff6a1a' });
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          this.spawnProjectile({
+            owner: 'player',
+            damageType: 'fire',
+            x,
+            y,
+            vx: Math.cos(a) * 560,
+            vy: Math.sin(a) * 560,
+            radius: 6,
+            damage: 55 * this.getGlobalDamageMult(),
+            life: 1.0,
+            maxLife: 1.0,
+            pierce: 2,
+            bounces: 0,
+            knockback: 120,
+            hitIds: [],
+            color: '#ff6a1a',
+            size: 6,
+          });
+        }
+        break;
+      }
+      case 'shock_chain': {
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'SHOCK CHAIN!', color: '#69c8ff' });
+        const hit = new Set<number>();
+        let cx = x;
+        let cy = y;
+        const color = '#69c8ff';
+        for (let jump = 0; jump < 10; jump++) {
+          let nextE: EnemyState | null = null;
+          let bestD2 = Infinity;
+          for (const e of this.enemies) {
+            if (hit.has(e.id) || e.hp <= 0) continue;
+            const d2 = distSq(cx, cy, e.x, e.y);
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              nextE = e;
+            }
+          }
+          if (!nextE) break;
+          hit.add(nextE.id);
+          const pts = this.buildArcPoints(cx, cy, nextE.x, nextE.y, 5);
+          this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.28, maxLife: 0.28 });
+          this.emit({ type: 'lightning', points: pts, color });
+          cx = nextE.x;
+          cy = nextE.y;
+          this.damageEnemy(nextE, 95 * this.getGlobalDamageMult(), 'lightning', 0, 0);
+        }
+        break;
+      }
+      case 'energizer':
+        p.energizerTimer = stackTimer(p.energizerTimer, 6.5);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'ENERGIZER!', color: '#ffe875' });
+        break;
+      case 'nuke': {
+        const radius = 270;
+        this.spawnShockwave(x, y, radius, 0.06, '#ffe875', true);
+        this.emit({ type: 'explosion', x, y, radius, damageType: 'fire' });
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'NUKE!', color: '#ff6a1a' });
+        for (const e of [...this.enemies]) {
+          if (e.hp <= 0) continue;
+          const d = Math.hypot(e.x - x, e.y - y);
+          if (d <= radius + e.radius) {
+            const dmg = Math.max(40, (radius - d) * 2.2) * this.getGlobalDamageMult();
+            this.damageEnemy(e, dmg, 'fire', 0, 0);
+          }
+        }
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + this.rng.range(-0.2, 0.2);
+          this.spawnProjectile({
+            owner: 'player',
+            damageType: 'bullet',
+            x,
+            y,
+            vx: Math.cos(a) * 720,
+            vy: Math.sin(a) * 720,
+            radius: 4.5,
+            damage: 65 * this.getGlobalDamageMult(),
+            life: 0.9,
+            maxLife: 0.9,
+            pierce: 2,
+            bounces: 1,
+            knockback: 180,
+            hitIds: [],
+            color: '#ffe875',
+            size: 4.5,
+          });
+        }
+        break;
+      }
     }
   }
 
