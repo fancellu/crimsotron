@@ -125,11 +125,16 @@ const input = new InputManager(canvas, {
       paused = true;
       screen = 'paused';
       music.setPlaying(false);
+      input.clearMenuQueues();
     } else if (screen === 'paused') {
       paused = false;
       screen = 'playing';
       music.setPlaying(true);
+      input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
+    } else if (screen === 'scores') {
+      screen = previousScreenBeforeScores;
+      input.clearMenuQueues();
     }
   },
   onMuteToggle: () => {
@@ -211,6 +216,13 @@ const hud = new HudController({
   },
   onToggleBot: () => {
     botDemoActive = !botDemoActive;
+    if (screen === 'paused' && !botDemoActive) {
+      paused = false;
+      screen = 'playing';
+      music.setPlaying(true);
+      input.clearMenuQueues();
+      input.beginPostMenuGrace(0.22);
+    }
   },
   onToggleAutoFire: () => {
     input.gamepadAutoFire = !input.gamepadAutoFire;
@@ -341,6 +353,16 @@ function frame(now: number): void {
 
     if (screen === 'playing') {
       music.update(rawDt, sim.levelNumber, sim.levelDef.isBoss, sim.timeSlowFactor);
+    }
+  }
+
+  // In Bot Demo mode, still poll Gamepad Start so controller users can pause / exit cleanly
+  if (!paused && screen === 'playing' && botDemoActive) {
+    if (input.pollBotDemoGamepadControl() === 'pause') {
+      paused = true;
+      screen = 'paused';
+      music.setPlaying(false);
+      input.clearMenuQueues();
     }
   }
 

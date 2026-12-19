@@ -205,7 +205,6 @@ export class InputManager {
     else if (code === 'Enter' || code === 'Space' || code === 'NumpadEnter') this.pendingMenuConfirm = true;
 
     if (code === 'Escape' || code === 'KeyP') {
-      this.pendingMenuCancel = true;
       this.callbacks.onPauseToggle();
     } else if (code === 'KeyM') {
       this.callbacks.onMuteToggle();
@@ -293,6 +292,24 @@ export class InputManager {
   private readGamepad(): Gamepad | undefined {
     const gps = navigator.getGamepads?.();
     return gps ? [...gps].find((g): g is Gamepad => g !== null && g.connected) : undefined;
+  }
+
+  /**
+   * During Bot Demo mode, still watch Gamepad Start button so controller users
+   * can pause / exit the demo back to Title or take over.
+   */
+  public pollBotDemoGamepadControl(): 'pause' | 'none' {
+    const gp = this.readGamepad();
+    if (!gp) return 'none';
+    const pressed = (idx: number): boolean => !!gp.buttons[idx]?.pressed;
+    const justPressed = (idx: number): boolean => pressed(idx) && !this.prevGpButtons[idx];
+    const shouldPause = justPressed(9); // Start
+    if (shouldPause) {
+      this.callbacks.onUserGesture();
+      this.setActiveDevice('gamepad');
+    }
+    this.prevGpButtons = gp.buttons.map((b) => b.pressed);
+    return shouldPause ? 'pause' : 'none';
   }
 
   /**

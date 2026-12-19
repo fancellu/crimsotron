@@ -66,6 +66,7 @@ export class HudController {
   private readonly endTitle: HTMLElement;
   private readonly endStats: HTMLElement;
   private readonly endContinueBtn: HTMLButtonElement;
+  private readonly takeOverBtn: HTMLButtonElement;
   private readonly crtBtn: HTMLButtonElement;
   private readonly touchBtn: HTMLButtonElement;
   private readonly autoFireBtn: HTMLButtonElement;
@@ -117,6 +118,7 @@ export class HudController {
     this.endTitle = document.getElementById('end-title')!;
     this.endStats = document.getElementById('end-stats')!;
     this.endContinueBtn = document.getElementById('btn-endless-continue') as HTMLButtonElement;
+    this.takeOverBtn = document.getElementById('btn-take-over') as HTMLButtonElement;
     this.crtBtn = document.getElementById('btn-crt') as HTMLButtonElement;
     this.touchBtn = document.getElementById('btn-touch') as HTMLButtonElement;
     this.autoFireBtn = document.getElementById('btn-autofire') as HTMLButtonElement;
@@ -147,6 +149,7 @@ export class HudController {
     this.endContinueBtn.addEventListener('click', () => this.cb.onContinueEndless());
     document.getElementById('btn-hud-pause')?.addEventListener('click', () => this.cb.onResume());
     document.getElementById('btn-hud-bot')?.addEventListener('click', () => this.cb.onToggleBot());
+    this.takeOverBtn.addEventListener('click', () => this.cb.onToggleBot());
     document.getElementById('btn-hud-drop')?.addEventListener('click', () => this.cb.onDropWeapon());
 
     this.crtBtn.addEventListener('click', () => this.cb.onCycleCrt());
@@ -247,6 +250,15 @@ export class HudController {
     this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
 
     this.botBadge.classList.toggle('hidden', !botDemoActive);
+    if (botDemoActive) {
+      this.botBadge.textContent =
+        activeDevice === 'gamepad'
+          ? 'BOT DEMO · [START] MENU'
+          : activeDevice === 'touch'
+            ? 'BOT DEMO · TAP ❚❚ MENU'
+            : 'BOT DEMO · [ESC] MENU · [F8] TAKE OVER';
+    }
+    this.takeOverBtn.classList.toggle('hidden', !(screen === 'paused' && botDemoActive));
 
     const p = sim.player;
     const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));

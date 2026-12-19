@@ -96,4 +96,19 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
       index: 1,
     });
   });
+
+  it('prevents Escape/KeyP double-triggering onPauseToggle and menu cancel on the same frame', () => {
+    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
+    // Regression guard: Escape/KeyP must only call onPauseToggle(), never also set pendingMenuCancel
+    const escBlock = inputSrc.match(/if \(code === 'Escape' \|\| code === 'KeyP'\) \{[\s\S]*?\}/);
+    expect(escBlock).not.toBeNull();
+    expect(escBlock![0]).toContain('onPauseToggle()');
+    expect(escBlock![0]).not.toContain('pendingMenuCancel = true');
+
+    // Controller Start must also be polled during Bot Demo mode
+    expect(inputSrc).toContain('pollBotDemoGamepadControl');
+    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
+    expect(mainSrc).toContain('pollBotDemoGamepadControl');
+    expect(mainSrc).toContain('clearMenuQueues');
+  });
 });
