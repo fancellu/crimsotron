@@ -1590,4 +1590,92 @@ describe('GameSim core mechanics', () => {
     s30.step(FIXED_DT, emptyInput());
     expect(s30.phase).toBe('level_clear');
   });
+
+  it('implements Track I surreal enemies (Spiker, Mandelbrot, 16-Ton Weight, Baiter)', () => {
+    // 1. Spike Hedgehog shatters into 8 radial spikes on death, suppressed when EMP-stunned
+    const spSim = new GameSim({ seed: 6001 });
+    spSim.enemies = [];
+    spSim.spawns = [];
+    spSim.projectiles = [];
+    const sp = spSim.spawnEnemy('spiker', 'any', spSim.player.x + 180, spSim.player.y);
+    sp.hp = 10;
+    spSim.damageEnemy(sp, 50, 'bullet', 0, 0, false);
+    const spikerSpikes = spSim.projectiles.filter((p) => p.owner === 'enemy' && p.enemySource === 'spiker');
+    expect(spikerSpikes.length).toBe(8);
+
+    spSim.projectiles = [];
+    const spStunned = spSim.spawnEnemy('spiker', 'any', spSim.player.x + 180, spSim.player.y);
+    spStunned.hp = 10;
+    spStunned.empStunTimer = 1.5;
+    spSim.damageEnemy(spStunned, 50, 'bullet', 0, 0, false);
+    expect(spSim.projectiles.filter((p) => p.enemySource === 'spiker').length).toBe(0);
+
+    // 2. Mandelbrot counter-fires an aimed bolt + mset_shriek on direct non-lethal hit, obeying cooldown
+    const mSim = new GameSim({ seed: 6002 });
+    mSim.enemies = [];
+    mSim.spawns = [];
+    mSim.projectiles = [];
+    const m = mSim.spawnEnemy('mandelbrot', 'any', mSim.player.x + 220, mSim.player.y);
+    m.hp = 200;
+    mSim.damageEnemy(m, 15, 'bullet', 0, 0, false);
+    expect(mSim.projectiles.filter((p) => p.owner === 'enemy' && p.enemySource === 'mandelbrot').length).toBe(1);
+    // Immediate second hit should be blocked by fireTimer cooldown
+    mSim.damageEnemy(m, 15, 'bullet', 0, 0, false);
+    expect(mSim.projectiles.filter((p) => p.owner === 'enemy' && p.enemySource === 'mandelbrot').length).toBe(1);
+    // Confirm mset_shriek event emits when struck after cooldown expires
+    m.fireTimer = 0;
+    m.x = mSim.player.x + 80;
+    m.y = mSim.player.y;
+    let sawShriek = false;
+    for (let i = 0; i < 20; i++) {
+      const evs = mSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+      if (evs.some((ev) => ev.type === 'mset_shriek')) {
+        sawShriek = true;
+        break;
+      }
+    }
+    expect(sawShriek).toBe(true);
+    expect(mSim.projectiles.filter((p) => p.owner === 'enemy' && p.enemySource === 'mandelbrot').length).toBeGreaterThanOrEqual(2);
+
+    // 3. 16-Ton Weight slams after 1.45s, crushes enemy underneath, and hurts stationary player
+    const wSim = new GameSim({ seed: 6003, startLevel: 1 });
+    wSim.enemies = [];
+    wSim.spawns = [];
+    wSim.player.invulnTimer = 0;
+    const victim = wSim.spawnEnemy('grunt', 'any', wSim.player.x + 34, wSim.player.y);
+    victim.hp = 120;
+    victim.speed = 0;
+    wSim.spawnFallingWeight(wSim.player.x, wSim.player.y);
+    let sawWeightSlam = false;
+    let sawWeightHurt = false;
+    for (let i = 0; i < 100; i++) {
+      const evs = wSim.step(FIXED_DT, emptyInput());
+      for (const ev of evs) {
+        if (ev.type === 'weight_slam') sawWeightSlam = true;
+        if (ev.type === 'player_hurt' && ev.source === 'weight16') sawWeightHurt = true;
+      }
+      if (sawWeightSlam) break;
+    }
+    expect(sawWeightSlam).toBe(true);
+    expect(sawWeightHurt).toBe(true);
+    expect(wSim.enemies.some((e) => e.id === victim.id)).toBe(false);
+
+    // 4. Baiter warps in if a non-boss Campaign wave drags past 50s
+    const bSim = new GameSim({ seed: 6004, mode: 'campaign', startLevel: 1 });
+    bSim.enemies = [];
+    bSim.spawns = [];
+    const anchor = bSim.spawnEnemy('hulk', 'any', bSim.player.x + 500, bSim.player.y);
+    anchor.hp = 9999;
+    anchor.speed = 0;
+    let sawBaiterWarp = false;
+    for (let i = 0; i < Math.ceil(52 / FIXED_DT); i++) {
+      const evs = bSim.step(FIXED_DT, emptyInput());
+      if (evs.some((ev) => ev.type === 'baiter_warp')) {
+        sawBaiterWarp = true;
+        break;
+      }
+    }
+    expect(sawBaiterWarp).toBe(true);
+    expect(bSim.enemies.some((e) => e.type === 'baiter')).toBe(true);
+  });
 });

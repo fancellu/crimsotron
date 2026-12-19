@@ -12,9 +12,11 @@ import {
   WORLD_H,
   WORLD_W,
   type BeamVisual,
+  type DamageSource,
   type DamageType,
   type EnemyId,
   type EnemyState,
+  type FallingWeight,
   type GameMode,
   type GamePhase,
   type GameSimConfig,
@@ -104,6 +106,7 @@ export class GameSim {
   public enemies: EnemyState[] = [];
   public projectiles: ProjectileState[] = [];
   public hazards: HazardZone[] = [];
+  public fallingWeights: FallingWeight[] = [];
   public pickups: PickupState[] = [];
   public survivors: SurvivorState[] = [];
   public lightningArcs: LightningArc[] = [];
@@ -123,6 +126,8 @@ export class GameSim {
   private milestoneL5Spawned = false;
   private milestoneL9Spawned = false;
   private questIdleClearTimer = 0;
+  private weightDropTimer = 15;
+  private baiterTimer = 50;
   private prevFirePressed = false;
 
   private readonly projectilePool: ProjectileState[] = [];
@@ -388,6 +393,8 @@ export class GameSim {
     this.levelTime = 0;
     this.lastProgressTime = 0;
     this.questIdleClearTimer = 0;
+    this.weightDropTimer = this.rng.range(14, 19);
+    this.baiterTimer = 50;
     this.bossSupplyTimer = this.levelDef.bossSupplyInterval ?? 10;
     this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, this.levelNumber);
     this.currentLevelStats = this.createLevelStats(this.levelNumber);
@@ -405,6 +412,7 @@ export class GameSim {
     }
     this.compactProjectiles();
     this.hazards = [];
+    this.fallingWeights = [];
     this.enemies = [];
     this.survivors = [];
 
@@ -519,6 +527,7 @@ export class GameSim {
       lci.openPerkMenu = false;
       this.updatePlayerWeapons(dt, lci);
       this.updateHazards(dt);
+      this.updateFallingWeights(dt);
       this.updateProjectiles(dt);
       this.updateSurvivors(dt);
       this.updatePickups(dt, lci);
@@ -572,6 +581,7 @@ export class GameSim {
     this.updateSurvivors(dt);
     this.updateBuddyDroid(dt);
     this.updateHazards(dt);
+    this.updateFallingWeights(dt);
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
     this.updatePickups(dt, input);
@@ -1897,28 +1907,45 @@ export class GameSim {
         if (pLvl <= 2) {
           enemyType = r < 0.72 ? 'grunt' : 'swarmer';
         } else if (pLvl <= 5) {
-          enemyType = r < 0.4 ? 'grunt' : r < 0.65 ? 'swarmer' : r < 0.8 ? 'hulk' : r < 0.92 ? 'spitter' : 'brain';
+          enemyType =
+            r < 0.36
+              ? 'grunt'
+              : r < 0.59
+                ? 'swarmer'
+                : r < 0.73
+                  ? 'hulk'
+                  : r < 0.84
+                    ? 'spitter'
+                    : r < 0.93 && pLvl >= 4
+                      ? 'spiker'
+                      : 'brain';
         } else {
           enemyType =
-            r < 0.22
+            r < 0.19
               ? 'grunt'
-              : r < 0.38
+              : r < 0.33
                 ? 'swarmer'
-                : r < 0.51
+                : r < 0.45
                   ? 'hulk'
-                  : r < 0.62
+                  : r < 0.55
                     ? 'enforcer'
-                    : r < 0.73
+                    : r < 0.65
                       ? 'stalker'
-                      : r < 0.82
+                      : r < 0.73
                         ? 'splitter'
-                        : r < 0.88
-                          ? 'spheroid'
-                          : r < 0.94
-                            ? 'tank'
-                            : r < 0.97 && pLvl >= 8
-                              ? 'quark'
-                              : 'brain';
+                        : r < 0.8
+                          ? 'spiker'
+                          : r < 0.86
+                            ? 'mandelbrot'
+                            : r < 0.9
+                              ? 'spheroid'
+                              : r < 0.94
+                                ? 'tank'
+                                : r < 0.97 && pLvl >= 8
+                                  ? 'quark'
+                                  : pLvl >= 9 && r >= 0.97
+                                    ? 'baiter'
+                                    : 'brain';
         }
         const spawned = this.spawnEnemy(enemyType, 'any');
         spawned.speed = ENEMY_DEFS[enemyType].speed * (0.85 + Math.min(0.45, this.time * 0.0025));
@@ -1958,6 +1985,24 @@ export class GameSim {
           this.lastProgressTime = this.levelTime;
         } else {
           s.timer = 0.25;
+        }
+      }
+    }
+
+    // Track I: anti-stall Neon Baiter warp-in if a non-boss wave drags past 50s
+    if ((this.mode === 'campaign' || this.mode === 'quest') && !this.levelDef.isBoss) {
+      this.baiterTimer -= dt;
+      if (this.baiterTimer <= 0) {
+        this.baiterTimer = 22;
+        let baiterCount = 0;
+        for (let i = 0; i < this.enemies.length; i++) {
+          if (this.enemies[i]!.type === 'baiter') baiterCount++;
+        }
+        if (baiterCount < 2 && this.enemies.length < MAX_ENEMIES) {
+          const b = this.spawnEnemy('baiter', 'corners');
+          this.spawnShockwave(b.x, b.y, 90, 0.032, '#22f3ff', false);
+          this.emit({ type: 'baiter_warp', x: b.x, y: b.y });
+          this.lastProgressTime = this.levelTime;
         }
       }
     }
@@ -2104,7 +2149,7 @@ export class GameSim {
       age: 0,
       animPhase: this.rng.range(0, Math.PI * 2),
       hitFlash: 0,
-      fireTimer: type === 'brain' ? 2.0 : this.rng.range(1.1, 2.2),
+      fireTimer: type === 'brain' ? 2.0 : type === 'mandelbrot' ? 0 : this.rng.range(1.1, 2.2),
       specialTimer: type === 'nest' ? 4.2 : type === 'spheroid' || type === 'quark' ? 2.4 : 3.2,
       bossPhase: type === 'spheroid' || type === 'quark' ? 0 : 1,
       telegraphTimer: 0,
@@ -2516,6 +2561,79 @@ export class GameSim {
           color: '#22f3ff',
           size: 3.5,
         });
+      }
+    }
+  }
+
+  public spawnFallingWeight(x?: number, y?: number): FallingWeight {
+    let wx = x;
+    let wy = y;
+    if (wx === undefined || wy === undefined) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(50, 130);
+      wx = clamp(this.player.x + Math.cos(a) * dist, 100, WORLD_W - 100);
+      wy = clamp(this.player.y + Math.sin(a) * dist, 100, WORLD_H - 100);
+    } else {
+      wx = clamp(wx, 100, WORLD_W - 100);
+      wy = clamp(wy, 100, WORLD_H - 100);
+    }
+    const weight: FallingWeight = {
+      id: this.nextId++,
+      x: wx,
+      y: wy,
+      radius: 42,
+      timer: 1.45,
+      maxTimer: 1.45,
+      impactTimer: 0,
+    };
+    this.fallingWeights.push(weight);
+    return weight;
+  }
+
+  private updateFallingWeights(dt: number): void {
+    if (
+      this.phase === 'playing' &&
+      ((this.mode === 'campaign' && this.levelNumber >= 4) ||
+        (this.mode === 'survival' && this.time >= 45))
+    ) {
+      this.weightDropTimer -= dt;
+      if (this.weightDropTimer <= 0) {
+        this.weightDropTimer = this.rng.range(15, 22);
+        if (this.fallingWeights.length < 2 && this.enemies.length > 0) {
+          this.spawnFallingWeight();
+        }
+      }
+    }
+
+    for (let i = this.fallingWeights.length - 1; i >= 0; i--) {
+      const w = this.fallingWeights[i]!;
+      if (w.impactTimer > 0) {
+        w.impactTimer -= dt;
+        if (w.impactTimer <= 0) {
+          this.fallingWeights.splice(i, 1);
+        }
+        continue;
+      }
+
+      w.timer -= dt;
+      if (w.timer <= 0) {
+        w.timer = 0;
+        w.impactTimer = 0.65;
+        this.spawnShockwave(w.x, w.y, 95, 0.045, '#facc15', false);
+        this.emit({ type: 'weight_slam', x: w.x, y: w.y, radius: w.radius });
+
+        // Snapshot nearby enemies with a fresh scratch array before calling damageEnemy
+        const victims = [...this.queryEnemiesInCircle(w.x, w.y, w.radius + 52, [])];
+        for (let v = 0; v < victims.length; v++) {
+          const e = victims[v]!;
+          if (e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) <= w.radius + e.radius) {
+            this.damageEnemy(e, 340, 'bullet', 0, 0, false);
+          }
+        }
+
+        if (Math.hypot(this.player.x - w.x, this.player.y - w.y) <= w.radius + this.player.radius) {
+          this.hurtPlayer(22, 'weight16', false);
+        }
       }
     }
   }
@@ -3136,6 +3254,36 @@ export class GameSim {
 
     if (e.hp <= 0) {
       this.killEnemy(e, damageType);
+    } else if (
+      e.type === 'mandelbrot' &&
+      !isDot &&
+      e.empStunTimer <= 0 &&
+      this.player.freezeTimer <= 0 &&
+      e.fireTimer <= 0
+    ) {
+      // Track I: M-Set Fractal shrieks and counter-fires an aimed bolt when struck
+      e.fireTimer = 1.25;
+      const a = Math.atan2(this.player.y - e.y, this.player.x - e.x);
+      this.spawnProjectile({
+        owner: 'enemy',
+        enemySource: 'mandelbrot',
+        damageType: 'laser',
+        x: e.x + Math.cos(a) * (e.radius + 6),
+        y: e.y + Math.sin(a) * (e.radius + 6),
+        vx: Math.cos(a) * 220,
+        vy: Math.sin(a) * 220,
+        radius: 5.5,
+        damage: 8,
+        life: 2.2,
+        maxLife: 2.2,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#e879f9',
+        size: 5.5,
+      });
+      this.emit({ type: 'mset_shriek', x: e.x, y: e.y });
     }
   }
 
@@ -3365,6 +3513,33 @@ export class GameSim {
     if (e.poisonTimer > 0 && e.poisonStacks > 0) {
       const tox = this.perkLevel('toxic_avenger');
       this.spawnHazard('poison', e.x, e.y, 58 + tox * 18, 3.6, 20 + e.poisonStacks * 6, 'player');
+    }
+
+    // Track I: Spike Hedgehog shatters into an 8-way radial burst of spikes on death
+    if (e.type === 'spiker' && e.empStunTimer <= 0 && this.player.freezeTimer <= 0) {
+      this.spawnShockwave(e.x, e.y, 44, 0.02, '#fde047', false);
+      for (let k = 0; k < 8; k++) {
+        const a = k * (Math.PI / 4);
+        this.spawnProjectile({
+          owner: 'enemy',
+          enemySource: 'spiker',
+          damageType: 'bullet',
+          x: e.x + Math.cos(a) * (e.radius + 4),
+          y: e.y + Math.sin(a) * (e.radius + 4),
+          vx: Math.cos(a) * 200,
+          vy: Math.sin(a) * 200,
+          radius: 4.5,
+          damage: 8,
+          life: 1.25,
+          maxLife: 1.25,
+          pierce: 0,
+          bounces: 0,
+          knockback: 0,
+          hitIds: [],
+          color: '#fde047',
+          size: 4.5,
+        });
+      }
     }
 
     // Splitters split unless burning or poisoned
@@ -3903,6 +4078,55 @@ export class GameSim {
         }
         break;
       }
+      case 'spiker': {
+        e.animPhase += dt * 8;
+        const tvx = nx * e.speed * 1.05;
+        const tvy = ny * e.speed * 1.05;
+        e.vx += (tvx - e.vx) * Math.min(1, dt * 6);
+        e.vy += (tvy - e.vy) * Math.min(1, dt * 6);
+        break;
+      }
+      case 'mandelbrot': {
+        const weave = Math.sin(this.time * 3.2 + e.id) * 0.55;
+        const tvx = (nx - ny * weave) * e.speed;
+        const tvy = (ny + nx * weave) * e.speed;
+        e.vx += (tvx - e.vx) * Math.min(1, dt * 5);
+        e.vy += (tvy - e.vy) * Math.min(1, dt * 5);
+        e.fireTimer = Math.max(0, e.fireTimer - dt);
+        break;
+      }
+      case 'baiter': {
+        const weave = Math.sin(this.time * 5.5 + e.id) * 0.45;
+        const tvx = (nx - ny * weave) * e.speed;
+        const tvy = (ny + nx * weave) * e.speed;
+        e.vx += (tvx - e.vx) * Math.min(1, dt * 7);
+        e.vy += (tvy - e.vy) * Math.min(1, dt * 7);
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = 1.65;
+          const aim = Math.atan2(dy, dx);
+          this.spawnProjectile({
+            owner: 'enemy',
+            enemySource: 'baiter',
+            damageType: 'laser',
+            x: e.x + Math.cos(aim) * (e.radius + 6),
+            y: e.y + Math.sin(aim) * (e.radius + 6),
+            vx: Math.cos(aim) * 285,
+            vy: Math.sin(aim) * 285,
+            radius: 5,
+            damage: 10,
+            life: 2.0,
+            maxLife: 2.0,
+            pierce: 0,
+            bounces: 0,
+            knockback: 0,
+            hitIds: [],
+            color: '#ff2a6d',
+            size: 5,
+          });
+        }
+        break;
+      }
       case 'boss_overseer': {
         this.updateOverseerBoss(e, dt, nx, ny, dx, dy);
         break;
@@ -4125,7 +4349,7 @@ export class GameSim {
     }
   }
 
-  private triggerPlayerDeath(source: EnemyId, allowFinalRevenge: boolean): void {
+  private triggerPlayerDeath(source: DamageSource, allowFinalRevenge: boolean): void {
     const p = this.player;
     if (this.phase === 'game_over') return;
 
@@ -4160,7 +4384,7 @@ export class GameSim {
     this.emit({ type: 'game_over', score: p.score, level: this.levelNumber });
   }
 
-  private hurtPlayer(rawAmount: number, source: EnemyId, isMelee = false): void {
+  private hurtPlayer(rawAmount: number, source: DamageSource, isMelee = false): void {
     const p = this.player;
     if (p.invulnTimer > 0 || p.hp <= 0 || p.deathClockTimer > 0) return;
 

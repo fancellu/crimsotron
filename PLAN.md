@@ -331,5 +331,9 @@ Rebalancing the **Robotron: 2084 × Llamatron: 2112 × Crimsonland** triad so al
   - **Accelerating Grunt March** + **Grunt Electrode Trampling** (neutralizes mines cleanly).
   - **Classic Robotron Rescue Ladder** (`1000 → 2000 → 3000 → 4000 → 5000` per consecutive rescue).
 - [x] **Track H — Llamatron Beasties & Power-Ups Pack**: Sheep/Goat/Camel Beasties + Herd Waves, Love Potion (Heart) rescue magnet, Buddy Droid companion (power-up + perk), Three-Way temporary weapon overlay, and Floyd Prism rainbow score jackpot.
-- [ ] **Track I — Llamatron Surreal Enemies Pack**: Spike Hedgehog (8-spike death burst), Mandelbrot ("M-Set" shriek + counter-fire on hit), 16-Ton Weight (telegraphed sky-drop hazard), and Baiter (anti-stall pursuer).
+- [x] **Track I — Llamatron Surreal Enemies Pack**:
+  - **Spike Hedgehog** (`spiker`): fast rolling bio-enemy that shatters into an 8-way radial spike burst on death (suppressed by EMP stun / Freeze).
+  - **Mandelbrot** (`mandelbrot`, "M-Set Fractal"): weaving fractal enemy that emits a retro shriek and counter-fires an aimed bolt when struck directly (1.05s cooldown).
+  - **16-Ton Weight** (`weight16`): telegraphed overhead sky-drop hazard slamming down after 1.45s, crushing enemies (`340` dmg) or damaging the player underneath.
+  - **Neon Baiter** (`baiter`): high-speed swooping anti-stall pursuer warping in on non-boss waves dragging past 50s (and appearing in Sector 26 / Survival L9+).
 - [ ] **Track J — Llamatron Personality & Psychedelic Juice**: Playable Cyber-Llama toggle (`Soldier` / `Cyber-Llama`), psychedelic chroma-cycling border strobes, synthesized animal/shriek/thud SFX, and cheeky floating callouts (`BAA!`, `GROOVY!`, `FLOYD!`).

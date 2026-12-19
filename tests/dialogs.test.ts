@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { StickNeutralGate } from '../src/input/InputManager';
 import { MenuNavModel, type MenuInputFrame, type MenuNavItem } from '../src/ui/MenuNavigator';
 
 function emptyMenuInput(): MenuInputFrame {
@@ -121,5 +122,36 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
     const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
     expect(mainSrc).toContain('pollBotDemoGamepadControl');
     expect(mainSrc).toContain('clearMenuQueues');
+  });
+
+  it('locks controller sticks when any dialog opens until both sticks return to neutral', () => {
+    const gate = new StickNeutralGate();
+    expect(gate.isLocked()).toBe(false);
+    expect(gate.update(0.9, 0, 0, 0)).toBe(true);
+
+    // Lock when dialog opens
+    gate.lock();
+    expect(gate.isLocked()).toBe(true);
+
+    // Still locked while left stick is held
+    expect(gate.update(0.85, 0, 0, 0)).toBe(false);
+    expect(gate.isLocked()).toBe(true);
+
+    // Left stick released, right stick still deflected -> remains locked
+    expect(gate.update(0, 0, -0.75, 0)).toBe(false);
+    expect(gate.isLocked()).toBe(true);
+
+    // Both sticks within neutral deadzone (<= 0.25) -> unlocks immediately
+    expect(gate.update(0.1, 0.1, 0.05, -0.1)).toBe(true);
+    expect(gate.isLocked()).toBe(false);
+
+    // Subsequent deflections work normally until locked again
+    expect(gate.update(0.9, 0, 0, 0)).toBe(true);
+
+    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
+    expect(inputSrc).toContain('menuStickGate');
+    expect(inputSrc).toContain('public onDialogOpened()');
+    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
+    expect(mainSrc).toContain('input.onDialogOpened()');
   });
 });

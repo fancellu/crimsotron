@@ -42,8 +42,13 @@ export type EnemyId =
   | 'spheroid'
   | 'quark'
   | 'tank'
+  | 'spiker'
+  | 'mandelbrot'
+  | 'baiter'
   | 'boss_overseer'
   | 'boss_omegatron';
+
+export type DamageSource = EnemyId | 'weight16';
 
 export type WeaponId =
   | 'pulse_pistol'
@@ -410,6 +415,16 @@ export interface ProjectileState {
   dead: boolean;
 }
 
+export interface FallingWeight {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  timer: number;
+  maxTimer: number;
+  impactTimer: number;
+}
+
 export interface HazardZone {
   id: number;
   kind: 'fire' | 'acid' | 'poison' | 'timeslow';
@@ -529,7 +544,7 @@ export interface LevelStats {
   endHpPct: number;
   kills: number;
   damageTaken: number;
-  killedBy: EnemyId | null;
+  killedBy: DamageSource | null;
 }
 
 export interface RunTelemetry {
@@ -545,7 +560,7 @@ export interface RunTelemetry {
   duration: number;
   damageByType: Record<DamageType, number>;
   killsByType: Record<DamageType, number>;
-  damageTakenByEnemy: Partial<Record<EnemyId, number>>;
+  damageTakenByEnemy: Partial<Record<DamageSource, number>>;
   weaponsPicked: Partial<Record<WeaponId, number>>;
   weaponDrops: number;
   perksPicked: Partial<Record<PerkId, number>>;
@@ -577,7 +592,10 @@ export type SimEvent =
   | { type: 'abduct_freed'; x: number; y: number; kind: SurvivorKind }
   | { type: 'abduct_lost'; x: number; y: number; kind: SurvivorKind }
   | { type: 'convert'; x: number; y: number }
-  | { type: 'player_hurt'; x: number; y: number; amount: number; shielded: boolean; source: EnemyId }
+  | { type: 'player_hurt'; x: number; y: number; amount: number; shielded: boolean; source: DamageSource }
+  | { type: 'mset_shriek'; x: number; y: number }
+  | { type: 'weight_slam'; x: number; y: number; radius: number }
+  | { type: 'baiter_warp'; x: number; y: number }
   | { type: 'level_up'; level: number; x: number; y: number }
   | { type: 'perk_pick'; perkId: PerkId }
   | { type: 'wave_start'; level: number; name: string; isBoss: boolean }

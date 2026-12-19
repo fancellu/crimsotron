@@ -308,7 +308,13 @@ export class BalanceBot {
         threatDy = dy / d;
       }
       const weight = e.tags.includes('boss') ? 2.6 : e.type === 'electrode' ? 1.5 : e.type === 'hulk' ? 1.8 : 1.15;
-      const repelRadius = e.tags.includes('boss') ? 290 : e.type === 'electrode' ? 110 : 210;
+      const repelRadius = e.tags.includes('boss')
+        ? 290
+        : e.type === 'electrode'
+          ? 110
+          : e.type === 'spiker'
+            ? 235
+            : 210;
       if (d < repelRadius) {
         const strength = Math.pow((repelRadius - d) / repelRadius, 1.45) * 3.8 * weight;
         fx += (dx / d) * strength;
@@ -318,6 +324,21 @@ export class BalanceBot {
 
     // High-priority repulsion from incoming enemy projectiles
     let bulletDanger = false;
+    for (const fw of sim.fallingWeights) {
+      if (fw.timer <= 0) continue;
+      const dx = p.x - fw.x;
+      const dy = p.y - fw.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const safeR = fw.radius + 65;
+      if (d < safeR) {
+        const strength = Math.pow((safeR - d) / safeR, 1.1) * 7.5;
+        fx += (dx / d) * strength;
+        fy += (dy / d) * strength;
+        if (d < fw.radius + 14 && fw.timer < 0.4) {
+          bulletDanger = true;
+        }
+      }
+    }
     for (const pr of sim.projectiles) {
       if (pr.owner !== 'enemy') continue;
       const rx = p.x - pr.x;
@@ -435,6 +456,9 @@ export class BalanceBot {
       if (e.type === 'spheroid') score += 115;
       if (e.type === 'quark') score += 120;
       if (e.type === 'tank') score += 65;
+      if (e.type === 'baiter') score += 130;
+      if (e.type === 'mandelbrot') score += 70;
+      if (e.type === 'spiker') score += 55;
       if (e.type === 'nest') score += 90;
       if (e.type === 'prog' || e.type === 'stalker') score += 75;
       if (e.tags.includes('boss')) score += 60;

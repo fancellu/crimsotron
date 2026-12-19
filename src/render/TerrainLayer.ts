@@ -217,7 +217,8 @@ export class TerrainLayer {
       enemyType === 'spitter' ||
       enemyType === 'prog' ||
       enemyType === 'splitter' ||
-      enemyType === 'nest';
+      enemyType === 'nest' ||
+      enemyType === 'spiker';
 
     // Splat / scorch base
     if (damageType === 'fire') {

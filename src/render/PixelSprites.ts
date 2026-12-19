@@ -91,6 +91,7 @@ export class PixelSprites {
   public readonly goatFrames: SpriteEntry[];
   public readonly camelFrames: SpriteEntry[];
   public readonly buddyDroidFrames: SpriteEntry[];
+  public readonly weight16Sprite: SpriteEntry;
   public readonly crate: SpriteEntry;
   public readonly powerups: Record<PowerupId, SpriteEntry>;
 
@@ -578,7 +579,109 @@ export class PixelSprites {
           { m: '#64748b', O: '#ff8811', d: '#111827', R: '#ff2a6d', y: '#ffe875', w: '#ffffff', r: '#ffe875' }
         ),
       ],
+      spiker: [
+        buildSprite(
+          [
+            '..y..y..',
+            '.yprrpy.',
+            'ypRRRRpy',
+            '.pRwwRp.',
+            '.pRddRp.',
+            'ypRRRRpy',
+            '.yprrpy.',
+            '..y..y..',
+          ],
+          { y: '#fde047', p: '#fb7185', R: '#e11d48', r: '#fda4af', w: '#ffffff', d: '#1e1b2e' }
+        ),
+        buildSprite(
+          [
+            'y..yy..y',
+            '.ppRRpp.',
+            'yRprrpRy',
+            'yRwRRwRy',
+            'yRddddRy',
+            'yRprrpRy',
+            '.ppRRpp.',
+            'y..yy..y',
+          ],
+          { y: '#fde047', p: '#fb7185', R: '#e11d48', r: '#fda4af', w: '#ffffff', d: '#1e1b2e' }
+        ),
+      ],
+      mandelbrot: [
+        buildSprite(
+          [
+            '....cc....',
+            '...cggc...',
+            '..cpddpc..',
+            'cccddddccc',
+            'cgpddddpgc',
+            'cccddddccc',
+            '..cpddpc..',
+            '...cggc...',
+            '....cc....',
+          ],
+          { c: '#22f3ff', g: '#ffe875', p: '#c084fc', d: '#0f0720' }
+        ),
+        buildSprite(
+          [
+            '....pp....',
+            '...pccp...',
+            '..pgddgp..',
+            'pppddddppp',
+            'pcgddddgcp',
+            'pppddddppp',
+            '..pgddgp..',
+            '...pccp...',
+            '....pp....',
+          ],
+          { c: '#22f3ff', g: '#ffe875', p: '#e879f9', d: '#0f0720' }
+        ),
+      ],
+      baiter: [
+        buildSprite(
+          [
+            '..cccccc..',
+            '.cmggggmc.',
+            'ccwmmmmwcc',
+            'gmmmmmmmmg',
+            'ccwmmmmwcc',
+            '.c.c..c.c.',
+          ],
+          { c: '#22f3ff', m: '#ff2a6d', g: '#ffe875', w: '#ffffff' }
+        ),
+        buildSprite(
+          [
+            '..mmmmmm..',
+            '.gcwwwwcg.',
+            'mmgccccgmm',
+            'cggggggggc',
+            'mmgccccgmm',
+            '.m.m..m.m.',
+          ],
+          { c: '#22f3ff', m: '#ff2a6d', g: '#ffe875', w: '#ffffff' }
+        ),
+      ],
     };
+
+    this.weight16Sprite = buildSprite(
+      scalePixelArt(
+        [
+          '....yyyy....',
+          '...y....y...',
+          '..dddddddd..',
+          '.dsmmmmmmsd.',
+          '.dmyymyyymd.',
+          '.dmyymydymd.',
+          '.dmyymyyymd.',
+          '.dmyymydymd.',
+          '.dmyymyyymd.',
+          'dsmmmmmmmmsd',
+          'dddddddddddd',
+        ],
+        2
+      ),
+      { d: '#09090b', s: '#64748b', m: '#334155', y: '#facc15' }
+    );
 
     this.enemyFlashes = {} as Record<EnemyId, SpriteEntry[]>;
     for (const id of Object.keys(this.enemies) as EnemyId[]) {

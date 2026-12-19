@@ -23,6 +23,35 @@ export interface InputCallbacks {
 }
 
 /**
+ * Pure, DOM-free gate that disables analog stick menu navigation whenever
+ * a dialog opens until both thumbsticks return to neutral (within deadzone).
+ */
+export class StickNeutralGate {
+  private locked = false;
+
+  public lock(): void {
+    this.locked = true;
+  }
+
+  public isLocked(): boolean {
+    return this.locked;
+  }
+
+  /**
+   * Returns true when stick input is enabled.
+   * While locked, waits until both left and right sticks return within `deadzone`.
+   */
+  public update(lx: number, ly: number, rx = 0, ry = 0, deadzone = 0.25): boolean {
+    if (!this.locked) return true;
+    if (Math.hypot(lx, ly) <= deadzone && Math.hypot(rx, ry) <= deadzone) {
+      this.locked = false;
+      return true;
+    }
+    return false;
+  }
+}
+
+/**
  * Unified input layer combining:
  * - Keyboard + Mouse (exact diagonal normalization for W+D etc.)
  * - Standard Gamepad API (twin-stick + deadzone + LB/RB/DPad/Y weapon select + rumble)
@@ -64,6 +93,7 @@ export class InputManager {
   private menuRepeatTimer = 0;
   private lastMenuDirX: -1 | 0 | 1 = 0;
   private lastMenuDirY: -1 | 0 | 1 = 0;
+  private readonly menuStickGate = new StickNeutralGate();
 
   // Post-menu grace prevents A/Enter/Space confirm from accidentally dashing/firing
   private postMenuGrace = 0;
@@ -106,6 +136,14 @@ export class InputManager {
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('wheel', this.handleWheel);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  public onDialogOpened(): void {
+    this.menuStickGate.lock();
+    this.clearMenuQueues();
+    this.lastMenuDirX = 0;
+    this.lastMenuDirY = 0;
+    this.menuRepeatTimer = 0;
   }
 
   public beginPostMenuGrace(seconds = 0.24): void {
@@ -381,19 +419,22 @@ export class InputManager {
       // Detect any button or stick touch to flip prompt device to gamepad
       const lx = gp.axes[0] ?? 0;
       const ly = gp.axes[1] ?? 0;
+      const rx = gp.axes[2] ?? 0;
+      const ry = gp.axes[3] ?? 0;
+      const sticksEnabled = this.menuStickGate.update(lx, ly, rx, ry);
       const anyBtn = gp.buttons.some((b) => b.pressed);
       if (anyBtn || Math.hypot(lx, ly) > 0.35) {
         this.callbacks.onUserGesture();
         this.setActiveDevice('gamepad');
       }
 
-      // Continuous directional state (D-Pad OR Left Stick)
+      // Continuous directional state (D-Pad OR Left Stick when unlocked)
       let dirX: -1 | 0 | 1 = 0;
       let dirY: -1 | 0 | 1 = 0;
-      if (pressed(14) || lx < -0.5) dirX = -1;
-      else if (pressed(15) || lx > 0.5) dirX = 1;
-      if (pressed(12) || ly < -0.5) dirY = -1;
-      else if (pressed(13) || ly > 0.5) dirY = 1;
+      if (pressed(14) || (sticksEnabled && lx < -0.5)) dirX = -1;
+      else if (pressed(15) || (sticksEnabled && lx > 0.5)) dirX = 1;
+      if (pressed(12) || (sticksEnabled && ly < -0.5)) dirY = -1;
+      else if (pressed(13) || (sticksEnabled && ly > 0.5)) dirY = 1;
 
       if (dirX !== this.lastMenuDirX || dirY !== this.lastMenuDirY) {
         if (dirX !== 0) out.navX = dirX;

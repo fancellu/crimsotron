@@ -24,6 +24,7 @@ const audio = new SynthAudio();
 const music = new MusicSequencer(audio);
 
 let screen: ScreenState = 'title';
+let lastActiveOverlayId: string | null = null;
 let botDemoActive = true; // Title screen runs Live Bot Attract Mode!
 let sim = new GameSim({ seed: Date.now() & 0xfffffff, mode: 'campaign' });
 let demoBot = new BalanceBot(BOT_PROFILES.expert!, Date.now() & 0xfffffff);
@@ -531,9 +532,18 @@ function frame(now: number): void {
 
   // Universal dialog navigation invariant: EVERY dialog is usable via keyboard & controller
   if (screen !== 'playing') {
+    const activeOverlay = hud.getActiveOverlayElement(screen);
+    const activeId = activeOverlay?.id ?? null;
+    if (activeId !== lastActiveOverlayId) {
+      lastActiveOverlayId = activeId;
+      if (activeId !== null) {
+        input.onDialogOpened();
+      }
+    }
     const menuIn = input.pollMenuInput(rawDt);
-    menuNav.update(hud.getActiveOverlayElement(screen), menuIn, hud.menuVersion);
+    menuNav.update(activeOverlay, menuIn, hud.menuVersion);
   } else {
+    lastActiveOverlayId = null;
     menuNav.clearFocus();
   }
 

@@ -368,6 +368,23 @@ export class CanvasScene {
           this.spawnBurst(ev.x, ev.y, 12, ev.shielded ? '#38bdf8' : '#ff2a6d', 150, 0.32, true);
           break;
         }
+        case 'mset_shriek': {
+          this.spawnBurst(ev.x, ev.y, 8, '#e879f9', 120, 0.28, true);
+          this.pushText(ev.x, ev.y - 16, -34, 'M-SET!', '#e879f9', 0.65, 0.9);
+          break;
+        }
+        case 'weight_slam': {
+          this.shake = Math.min(18, this.shake + 9);
+          this.terrain.stampExplosion(ev.x, ev.y, ev.radius * 1.4, 'bullet');
+          this.spawnBurst(ev.x, ev.y, 22, '#facc15', 180, 0.45, true);
+          this.pushText(ev.x, ev.y - 22, -40, '16 TONS!', '#facc15', 1.05, 1.3);
+          break;
+        }
+        case 'baiter_warp': {
+          this.spawnBurst(ev.x, ev.y, 16, '#22f3ff', 155, 0.42, true);
+          this.pushText(ev.x, ev.y - 18, -36, 'BAITER!', '#22f3ff', 1.0, 1.15);
+          break;
+        }
         case 'wave_start': {
           this.resetForNewLevel((ev.level - 1) % 5);
           break;
@@ -867,6 +884,94 @@ export class CanvasScene {
     }
 
     // 6. Player sprite + active weapon barrel + shield + dash ghost
+    // 5b. Track I: 16-Ton Falling Weights (telegraphed overhead shadow + slam)
+    if (sim.fallingWeights.length > 0) {
+      const wSp = this.sprites.weight16Sprite;
+      for (const fw of sim.fallingWeights) {
+        const fx = this.toScreenX(fw.x);
+        const fy = this.toScreenY(fw.y);
+        const fr = Math.max(8, fw.radius * scale);
+        if (fw.timer > 0) {
+          const frac = Math.max(0, Math.min(1, fw.timer / Math.max(0.01, fw.maxTimer)));
+          const progress = 1 - frac;
+          // Growing dark ground shadow
+          sCtx.fillStyle = `rgba(0, 0, 0, ${0.22 + progress * 0.48})`;
+          sCtx.beginPath();
+          sCtx.ellipse(fx, fy, fr * (0.28 + progress * 0.72), fr * (0.14 + progress * 0.34), 0, 0, Math.PI * 2);
+          sCtx.fill();
+          // Pulsing danger ring
+          const ringCol = frac < 0.35 && Math.floor(sim.time * 24) % 2 === 0 ? '#ff2a6d' : '#facc15';
+          sCtx.strokeStyle = ringCol;
+          sCtx.lineWidth = 2;
+          sCtx.beginPath();
+          sCtx.arc(fx, fy, fr, 0, Math.PI * 2);
+          sCtx.stroke();
+          eCtx.strokeStyle = ringCol;
+          eCtx.lineWidth = 1.5;
+          eCtx.beginPath();
+          eCtx.arc(fx, fy, fr, 0, Math.PI * 2);
+          eCtx.stroke();
+          // Descending iron weight
+          const dropY = fy - frac * frac * 320 * scale;
+          const dw = Math.round(wSp.w * 2.1 * scale);
+          const dh = Math.round(wSp.h * 2.1 * scale);
+          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(dropY - dh), dw, dh);
+        } else if (fw.impactTimer > 0) {
+          const fade = Math.max(0, Math.min(1, fw.impactTimer / 0.65));
+          const dw = Math.round(wSp.w * 2.3 * scale);
+          const dh = Math.round(wSp.h * 1.8 * scale);
+          sCtx.save();
+          sCtx.globalAlpha = fade;
+          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(fy - dh * 0.75), dw, dh);
+          sCtx.restore();
+        }
+      }
+    }
+
+    // 5b. Track I: 16-Ton Falling Weights (telegraphed overhead shadow + slam)
+    if (sim.fallingWeights.length > 0) {
+      const wSp = this.sprites.weight16Sprite;
+      for (const fw of sim.fallingWeights) {
+        const fx = this.toScreenX(fw.x);
+        const fy = this.toScreenY(fw.y);
+        const fr = Math.max(8, fw.radius * scale);
+        if (fw.timer > 0) {
+          const frac = Math.max(0, Math.min(1, fw.timer / Math.max(0.01, fw.maxTimer)));
+          const progress = 1 - frac;
+          // Growing dark ground shadow
+          sCtx.fillStyle = `rgba(0, 0, 0, ${0.22 + progress * 0.48})`;
+          sCtx.beginPath();
+          sCtx.ellipse(fx, fy, fr * (0.28 + progress * 0.72), fr * (0.14 + progress * 0.34), 0, 0, Math.PI * 2);
+          sCtx.fill();
+          // Pulsing danger ring
+          const ringCol = frac < 0.35 && Math.floor(sim.time * 24) % 2 === 0 ? '#ff2a6d' : '#facc15';
+          sCtx.strokeStyle = ringCol;
+          sCtx.lineWidth = 2;
+          sCtx.beginPath();
+          sCtx.arc(fx, fy, fr, 0, Math.PI * 2);
+          sCtx.stroke();
+          eCtx.strokeStyle = ringCol;
+          eCtx.lineWidth = 1.5;
+          eCtx.beginPath();
+          eCtx.arc(fx, fy, fr, 0, Math.PI * 2);
+          eCtx.stroke();
+          // Descending iron weight
+          const dropY = fy - frac * frac * 320 * scale;
+          const dw = Math.round(wSp.w * 1.45 * scale);
+          const dh = Math.round(wSp.h * 1.45 * scale);
+          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(dropY - dh), dw, dh);
+        } else if (fw.impactTimer > 0) {
+          const fade = Math.max(0, Math.min(1, fw.impactTimer / 0.65));
+          const dw = Math.round(wSp.w * 1.6 * scale);
+          const dh = Math.round(wSp.h * 1.2 * scale);
+          sCtx.save();
+          sCtx.globalAlpha = fade;
+          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(fy - dh * 0.75), dw, dh);
+          sCtx.restore();
+        }
+      }
+    }
+
     const p = sim.player;
     const pwx = p.prevX + (p.x - p.prevX) * alpha;
     const pwy = p.prevY + (p.y - p.prevY) * alpha;

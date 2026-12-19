@@ -99,6 +99,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'spitter', count: 7, delay: 0.9, interval: 1.1, edge: 'top' },
       { enemy: 'grunt', count: 14, delay: 0.3, interval: 0.38, edge: 'any' },
       { enemy: 'hulk', count: 3, delay: 5.5, interval: 2.2, edge: 'sides' },
+      { enemy: 'spiker', count: 3, delay: 4.5, interval: 2.0, edge: 'sides' },
     ],
   },
   // Level 5: Mid-Boss Overseer Mk.I
@@ -139,6 +140,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'splitter', count: 8, delay: 1.5, interval: 0.9, edge: 'any' },
       { enemy: 'spitter', count: 7, delay: 4.5, interval: 1.0, edge: 'top' },
       { enemy: 'electrode', count: 5, delay: 0.2, interval: 0.2, edge: 'any' },
+      { enemy: 'mandelbrot', count: 2, delay: 3.5, interval: 4.0, edge: 'corners' },
     ],
   },
   // Level 7: Phase Stalkers & Swarm Nests
@@ -181,6 +183,8 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'splitter', count: 9, delay: 3.5, interval: 0.8, edge: 'any' },
       { enemy: 'spitter', count: 8, delay: 5.5, interval: 0.9, edge: 'top' },
       { enemy: 'hulk', count: 5, delay: 7.5, interval: 1.8, edge: 'corners' },
+      { enemy: 'spiker', count: 4, delay: 4.0, interval: 1.8, edge: 'sides' },
+      { enemy: 'mandelbrot', count: 2, delay: 5.0, interval: 4.0, edge: 'corners' },
     ],
   },
   // Level 9: Redline Crescendo
@@ -244,6 +248,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'grunt', count: 16, delay: 0.3, interval: 0.5, edge: 'any' },
       { enemy: 'swarmer', count: 16, delay: 2.2, interval: 0.4, edge: 'sides' },
       { enemy: 'spheroid', count: 2, delay: 3.8, interval: 4.5, edge: 'corners' },
+      { enemy: 'spiker', count: 4, delay: 3.5, interval: 1.8, edge: 'sides' },
     ],
   },
   // Level 12: Iron Foundry
@@ -302,6 +307,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'stalker', count: 11, delay: 0.6, interval: 0.85, edge: 'sides' },
       { enemy: 'enforcer', count: 8, delay: 1.4, interval: 1.1, edge: 'any' },
       { enemy: 'spheroid', count: 3, delay: 3.0, interval: 4.0, edge: 'corners' },
+      { enemy: 'mandelbrot', count: 3, delay: 2.8, interval: 3.5, edge: 'corners' },
     ],
   },
   // Level 15: Mid-Boss Overseer Mk.II
@@ -342,6 +348,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'prog', count: 8, delay: 1.8, interval: 1.0, edge: 'sides' },
       { enemy: 'grunt', count: 14, delay: 0.4, interval: 0.52, edge: 'any' },
       { enemy: 'hulk', count: 5, delay: 3.5, interval: 2.0, edge: 'top' },
+      { enemy: 'spiker', count: 5, delay: 3.2, interval: 1.6, edge: 'sides' },
     ],
   },
   // Level 17: Cryo Gauntlet
@@ -403,6 +410,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'enforcer', count: 5, delay: 1.0, interval: 1.25, edge: 'sides' },
       { enemy: 'stalker', count: 10, delay: 2.4, interval: 0.9, edge: 'any' },
       { enemy: 'tank', count: 5, delay: 4.2, interval: 1.9, edge: 'top' },
+      { enemy: 'mandelbrot', count: 3, delay: 3.5, interval: 3.6, edge: 'corners' },
     ],
   },
   // Level 20: Act II Boss Twin Overseers
@@ -445,6 +453,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'swarmer', count: 20, delay: 1.8, interval: 0.36, edge: 'sides' },
       { enemy: 'spitter', count: 8, delay: 3.0, interval: 1.1, edge: 'top' },
       { enemy: 'tank', count: 4, delay: 4.5, interval: 2.2, edge: 'sides' },
+      { enemy: 'spiker', count: 6, delay: 2.5, interval: 1.5, edge: 'sides' },
     ],
   },
   // Level 22: Electrode Labyrinth
@@ -464,6 +473,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'tank', count: 6, delay: 1.8, interval: 1.7, edge: 'top' },
       { enemy: 'spheroid', count: 3, delay: 2.6, interval: 3.8, edge: 'corners' },
       { enemy: 'stalker', count: 8, delay: 4.0, interval: 0.95, edge: 'any' },
+      { enemy: 'mandelbrot', count: 3, delay: 3.0, interval: 3.5, edge: 'corners' },
     ],
   },
   // Level 23: Mutagen Storm
@@ -544,6 +554,8 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'spheroid', count: 4, delay: 2.0, interval: 3.2, edge: 'corners' },
       { enemy: 'swarmer', count: 22, delay: 2.8, interval: 0.34, edge: 'any' },
       { enemy: 'brain', count: 4, delay: 4.2, interval: 2.6, edge: 'top' },
+      { enemy: 'spiker', count: 6, delay: 2.2, interval: 1.4, edge: 'sides' },
+      { enemy: 'baiter', count: 2, delay: 6.0, interval: 5.0, edge: 'corners' },
     ],
   },
   // Level 27: Plague Catacomb
@@ -585,6 +597,7 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'quark', count: 3, delay: 2.6, interval: 3.8, edge: 'sides' },
       { enemy: 'hulk', count: 8, delay: 1.8, interval: 1.4, edge: 'any' },
       { enemy: 'grunt', count: 20, delay: 0.3, interval: 0.42, edge: 'any' },
+      { enemy: 'mandelbrot', count: 4, delay: 3.2, interval: 3.2, edge: 'corners' },
     ],
   },
   // Level 29: Event Horizon
@@ -608,6 +621,8 @@ export const LEVELS: readonly LevelDef[] = [
       { enemy: 'stalker', count: 12, delay: 2.0, interval: 0.8, edge: 'sides' },
       { enemy: 'tank', count: 7, delay: 3.8, interval: 1.6, edge: 'top' },
       { enemy: 'spitter', count: 9, delay: 5.2, interval: 0.9, edge: 'any' },
+      { enemy: 'spiker', count: 5, delay: 3.0, interval: 1.6, edge: 'sides' },
+      { enemy: 'mandelbrot', count: 3, delay: 4.2, interval: 3.5, edge: 'corners' },
     ],
   },
   // Level 30: Final Boss Omega Singularity
@@ -691,6 +706,8 @@ export function getLevelDef(levelNum: number): LevelDef {
       { enemy: 'stalker', count: 5 + Math.floor(extra * 0.7), delay: 3.5, interval: 1.0, edge: 'sides' },
       { enemy: 'hulk', count: 4 + Math.floor(extra * 0.5), delay: 4.8, interval: 1.8, edge: 'corners' },
       { enemy: 'spitter', count: 5 + Math.floor(extra * 0.6), delay: 5.2, interval: 0.95, edge: 'top' },
+      { enemy: 'spiker', count: 3 + Math.floor(extra / 2), delay: 3.2, interval: 1.6, edge: 'sides' },
+      { enemy: 'mandelbrot', count: 2 + Math.floor(extra / 3), delay: 4.0, interval: 3.5, edge: 'corners' },
     ],
   };
 }

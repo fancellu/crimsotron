@@ -70,6 +70,15 @@ export function checkInvariants(sim: GameSim): string[] {
   if (sim.hazards.length > 80) {
     errors.push(`Hazard leak detected: count=${sim.hazards.length}`);
   }
+  if (sim.fallingWeights.length > 10) {
+    errors.push(`FallingWeight leak detected: count=${sim.fallingWeights.length}`);
+  }
+  for (const w of sim.fallingWeights) {
+    if (!Number.isFinite(w.x) || !Number.isFinite(w.y) || !Number.isFinite(w.timer)) {
+      errors.push(`FallingWeight ${w.id} has non-finite state`);
+      break;
+    }
+  }
 
   // Abduction carrier integrity check (no dangling carrier/survivor references)
   for (const s of sim.survivors) {

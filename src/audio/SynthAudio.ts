@@ -368,6 +368,18 @@ export class SynthAudio {
         case 'player_hurt':
           this.playBuffered(ev.shielded ? 'hurt_shield' : 'hurt_hull', 'impact', 0.38, 1.0, true);
           break;
+        case 'mset_shriek':
+          this.playTone('impact', 1480, 520, 0.08, 'square', 0.16);
+          this.playArpeggio([980, 1760], 0.03, 'sawtooth', 0.14);
+          triggeredThisBatch++;
+          break;
+        case 'weight_slam':
+          this.playTone('impact', 115, 34, 0.28, 'triangle', 0.36, true);
+          this.playNoiseFallback('impact', 0.18, 420, 0.28, true);
+          break;
+        case 'baiter_warp':
+          this.playArpeggio([330, 523, 784, 1175], 0.045, 'sawtooth', 0.18, true);
+          break;
         case 'level_up':
           this.playArpeggio([392, 494, 587, 784, 988], 0.06, 'square', 0.2, true);
           break;

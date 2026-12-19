@@ -2,8 +2,8 @@ import { GameSim } from '../GameSim';
 import {
   ALL_DAMAGE_TYPES,
   FIXED_DT,
+  type DamageSource,
   type DamageType,
-  type EnemyId,
   type RunTelemetry,
 } from '../types';
 import { BOT_PROFILES, BalanceBot, type BotProfile } from './BalanceBot';
@@ -33,7 +33,7 @@ export interface ProfileSummary {
     clearRate: number;
     avgDuration: number;
     avgEndHpPct: number;
-    topKiller: EnemyId | '-';
+    topKiller: DamageSource | '-';
   }>;
 }
 
@@ -89,7 +89,7 @@ export function summarizeProfile(profileName: string, results: RunResult[]): Pro
 
   const perLevel = new Map<
     number,
-    { attempts: number; clears: number; durationSum: number; hpPctSum: number; killers: Map<EnemyId, number> }
+    { attempts: number; clears: number; durationSum: number; hpPctSum: number; killers: Map<DamageSource, number> }
   >();
 
   for (const r of results) {
@@ -124,7 +124,7 @@ export function summarizeProfile(profileName: string, results: RunResult[]): Pro
   const levelStats = [...perLevel.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([level, b]) => {
-      let topKiller: EnemyId | '-' = '-';
+      let topKiller: DamageSource | '-' = '-';
       let topCount = 0;
       for (const [k, c] of b.killers.entries()) {
         if (c > topCount) {
