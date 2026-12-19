@@ -31,6 +31,7 @@ import {
   type ShockwaveVisual,
   type SimEvent,
   type SpawnEntry,
+  type SurvivorKind,
   type SurvivorState,
   type SynergyId,
   type WeaponId,
@@ -257,6 +258,12 @@ export class GameSim {
       doctorTargetId: null,
       telekineticTargetId: null,
       telekineticTimer: 0,
+      lovePotionTimer: 0,
+      threeWayTimer: 0,
+      buddyDroidTimer: 0,
+      buddyDroidX: WORLD_W * 0.5 + 36,
+      buddyDroidY: WORLD_H * 0.5,
+      buddyDroidFireTimer: 0.4,
     };
   }
 
@@ -417,12 +424,12 @@ export class GameSim {
       this.endlessSpawnTimer = 0.45;
     }
 
-    // Spawn rescuable humans & cyber-llamas safely away from walls
+    // Spawn rescuable humans & Llamatron Beasties safely away from walls
     for (let i = 0; i < this.levelDef.survivors; i++) {
       this.spawnSurvivor('human');
     }
     for (let i = 0; i < this.levelDef.llamas; i++) {
-      this.spawnSurvivor('llama');
+      this.spawnSurvivor(this.randomBeastieKind(i));
     }
 
     // Free starter weapon drop: only on full-pool sandbox/bot runs OR Campaign Sector 1
@@ -516,7 +523,7 @@ export class GameSim {
       this.updateSurvivors(dt);
       this.updatePickups(dt, lci);
       if (this.levelClearTimer <= 0) {
-        if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
+        if (this.mode === 'campaign' && this.levelNumber === CAMPAIGN_LEVELS) {
           this.phase = 'victory';
           this.telemetry.outcome = 'victory';
           this.telemetry.score = this.player.score;
@@ -563,6 +570,7 @@ export class GameSim {
 
     // Update entities
     this.updateSurvivors(dt);
+    this.updateBuddyDroid(dt);
     this.updateHazards(dt);
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
@@ -671,7 +679,7 @@ export class GameSim {
       return;
     }
 
-    if (this.mode === 'campaign' && this.levelNumber >= CAMPAIGN_LEVELS) {
+    if (this.mode === 'campaign' && this.levelNumber === CAMPAIGN_LEVELS) {
       this.phase = 'victory';
       this.telemetry.outcome = 'victory';
       this.telemetry.score = this.player.score;
@@ -680,7 +688,7 @@ export class GameSim {
       this.phase = 'level_clear';
       this.levelClearTimer = LEVEL_CLEAR_DURATION;
       // Reward supply drop on boss clear or full-pool sandbox/bot runs
-      if (!this.pistolOnly && (this.levelDef.isBoss || this.unlockedWeapons === null) && this.levelNumber < CAMPAIGN_LEVELS) {
+      if (!this.pistolOnly && (this.levelDef.isBoss || this.unlockedWeapons === null) && this.levelNumber !== CAMPAIGN_LEVELS) {
         const nextUnlock = getUnlockedWeapons(this.levelNumber + 1, this.unlockedWeapons ?? undefined).filter(
           (w) => this.unlockedWeapons !== null || w.unlockLevel === this.levelNumber + 1
         );
@@ -751,6 +759,9 @@ export class GameSim {
     if (p.shepherdTimer > 0) p.shepherdTimer = Math.max(0, p.shepherdTimer - buffDt);
     if (p.freezeTimer > 0) p.freezeTimer = Math.max(0, p.freezeTimer - buffDt);
     if (p.energizerTimer > 0) p.energizerTimer = Math.max(0, p.energizerTimer - buffDt);
+    if (p.lovePotionTimer > 0) p.lovePotionTimer = Math.max(0, p.lovePotionTimer - buffDt);
+    if (p.threeWayTimer > 0) p.threeWayTimer = Math.max(0, p.threeWayTimer - buffDt);
+    if (p.buddyDroidTimer > 0) p.buddyDroidTimer = Math.max(0, p.buddyDroidTimer - buffDt);
     if (p.ionNovaCooldown > 0) p.ionNovaCooldown = Math.max(0, p.ionNovaCooldown - dt);
     if (p.rescueComboTimer > 0) {
       p.rescueComboTimer = Math.max(0, p.rescueComboTimer - dt);
@@ -1407,6 +1418,49 @@ export class GameSim {
           isBlade: def.special === 'blade',
           isPlasmaCannon: def.special === 'plasma_cannon',
         });
+
+        // Llamatron Three-Way temporary powerup overlay (adds 2 flanking bolts per shot)
+        if (p.threeWayTimer > 0 && i === 0) {
+          for (const side of [-1, 1] as const) {
+            const sideA = p.aimAngle + side * 0.22;
+            const sideSpd = def.projectileSpeed * projSpeedMult;
+            this.spawnProjectile({
+              owner: 'player',
+              weaponId: def.id,
+              damageType: effectiveType,
+              x: muzzleX,
+              y: muzzleY,
+              vx: Math.cos(sideA) * sideSpd,
+              vy: Math.sin(sideA) * sideSpd,
+              radius: def.size,
+              damage: baseDamage * 0.78,
+              life: def.projectileLife,
+              maxLife: def.projectileLife,
+              pierce: def.pierce + (def.damageType === 'bullet' || def.damageType === 'laser' ? extraPierce : 0),
+              bounces: extraBounce,
+              knockback: def.knockback * 0.85,
+              hitIds: [],
+              color: p.fireBulletsTimer > 0 ? '#ff6a1a' : '#22f3ff',
+              size: Math.max(3, def.size * 0.92),
+              explodeRadius:
+                def.special === 'napalm'
+                  ? 72 + this.perkLevel('pyromaniac') * 14
+                  : def.special === 'rocket'
+                    ? 46
+                    : def.special === 'seeker'
+                      ? 48
+                      : undefined,
+              isShrink: def.special === 'shrink',
+              homing: def.special === 'seeker',
+              accel: def.special === 'rocket' ? 520 : undefined,
+              ionBlastRadius:
+                def.special === 'ion_blast'
+                  ? 52 * (1 + this.perkLevel('emp_overcharge') * 0.3)
+                  : undefined,
+              isBlade: def.special === 'blade',
+            });
+          }
+        }
       }
     }
 
@@ -1871,11 +1925,11 @@ export class GameSim {
         this.lastProgressTime = this.levelTime;
       }
 
-      // Periodic survivor / llama drops in Survival
+      // Periodic survivor / Beastie drops in Survival
       this.endlessSurvivorTimer -= dt;
       if (this.endlessSurvivorTimer <= 0 && this.survivors.length < 4) {
         this.endlessSurvivorTimer = 15;
-        this.spawnSurvivor(this.rng.chance(0.45) ? 'llama' : 'human');
+        this.spawnSurvivor(this.rng.chance(0.55) ? this.randomBeastieKind() : 'human');
       }
 
       // Scripted milestone waves (Crimsonland style!)
@@ -2075,6 +2129,7 @@ export class GameSim {
       evilEyeFrozen: false,
       dotEmitTimer: 0,
       dotAccumDmg: 0,
+      synergyCooldown: 0,
       queryStamp: 0,
     };
     this.enemies.push(e);
@@ -2085,7 +2140,13 @@ export class GameSim {
     return e;
   }
 
-  private spawnSurvivor(kind: 'human' | 'llama'): void {
+  private randomBeastieKind(index?: number): SurvivorKind {
+    if (index === 0) return 'llama';
+    const kinds: readonly SurvivorKind[] = ['llama', 'sheep', 'goat', 'camel'];
+    return kinds[this.rng.int(0, kinds.length - 1)]!;
+  }
+
+  private spawnSurvivor(kind: SurvivorKind): void {
     let x = WORLD_W * 0.5;
     let y = WORLD_H * 0.5;
     for (let i = 0; i < 12; i++) {
@@ -2102,7 +2163,7 @@ export class GameSim {
       prevY: y,
       vx: 0,
       vy: 0,
-      radius: kind === 'llama' ? 13 : 11,
+      radius: kind === 'human' ? 11 : 13,
       animPhase: this.rng.range(0, Math.PI * 2),
       panicTimer: 0,
       capturedByEnemyId: null,
@@ -2303,28 +2364,38 @@ export class GameSim {
         }
       }
 
-      // Flee nearest enemy
-      let fx = 0;
-      let fy = 0;
-      let nearestD2 = 170 * 170;
-      for (const e of this.enemies) {
-        if (e.type === 'electrode') continue;
-        const d2 = distSq(s.x, s.y, e.x, e.y);
-        if (d2 < nearestD2) {
-          nearestD2 = d2;
-          const d = Math.sqrt(d2) || 1;
-          fx = (s.x - e.x) / d;
-          fy = (s.y - e.y) / d;
-        }
-      }
-      if (fx !== 0 || fy !== 0) {
-        s.vx = fx * 54;
-        s.vy = fy * 54;
-        s.panicTimer = 0.6;
+      // Love Potion: Beasties & humans eagerly run straight to you!
+      if (p.lovePotionTimer > 0) {
+        const ldx = p.x - s.x;
+        const ldy = p.y - s.y;
+        const ld = Math.hypot(ldx, ldy) || 1;
+        s.vx = (ldx / ld) * 145;
+        s.vy = (ldy / ld) * 145;
+        s.panicTimer = 0;
       } else {
-        s.panicTimer = Math.max(0, s.panicTimer - dt);
-        s.vx *= 0.92;
-        s.vy *= 0.92;
+        // Flee nearest enemy
+        let fx = 0;
+        let fy = 0;
+        let nearestD2 = 170 * 170;
+        for (const e of this.enemies) {
+          if (e.type === 'electrode') continue;
+          const d2 = distSq(s.x, s.y, e.x, e.y);
+          if (d2 < nearestD2) {
+            nearestD2 = d2;
+            const d = Math.sqrt(d2) || 1;
+            fx = (s.x - e.x) / d;
+            fy = (s.y - e.y) / d;
+          }
+        }
+        if (fx !== 0 || fy !== 0) {
+          s.vx = fx * 54;
+          s.vy = fy * 54;
+          s.panicTimer = 0.6;
+        } else {
+          s.panicTimer = Math.max(0, s.panicTimer - dt);
+          s.vx *= 0.92;
+          s.vy *= 0.92;
+        }
       }
 
       s.x = clamp(s.x + s.vx * dt, 50, WORLD_W - 50);
@@ -2333,28 +2404,118 @@ export class GameSim {
       // Player rescue! (Classic Robotron ladder: 1000 -> 2000 -> 3000 -> 4000 -> 5000)
       const rescueR = p.radius + s.radius + 8;
       if (distSq(p.x, p.y, s.x, s.y) <= rescueR * rescueR) {
-        p.rescueCount++;
-        p.rescueCombo = Math.min(6, p.rescueCombo + 1);
-        p.rescueComboTimer = 6.5;
-        const points = Math.min(5, p.rescueCombo) * 1000 + (s.kind === 'llama' ? 250 : 0);
-        p.score += points;
-        this.telemetry.rescues++;
-        this.grantXp(s.kind === 'llama' ? 40 : 28);
+        this.rescueSurvivor(i);
+      }
+    }
+  }
 
-        if (this.perkLevel('shepherd') > 0) {
-          p.hp = Math.min(p.maxHp, p.hp + 12 * this.perkLevel('shepherd'));
-          p.shepherdTimer = 4.0 + this.perkLevel('shepherd') * 1.5;
+  private rescueSurvivor(idx: number): void {
+    const s = this.survivors[idx];
+    if (!s) return;
+    const p = this.player;
+    const isBeastie = s.kind !== 'human';
+    p.rescueCount++;
+    p.rescueCombo = Math.min(6, p.rescueCombo + 1);
+    p.rescueComboTimer = 6.5;
+    const points = Math.min(5, p.rescueCombo) * 1000 + (isBeastie ? 250 : 0);
+    p.score += points;
+    this.telemetry.rescues++;
+    this.grantXp(isBeastie ? 40 : 28);
+
+    if (this.perkLevel('shepherd') > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + 12 * this.perkLevel('shepherd'));
+      p.shepherdTimer = 4.0 + this.perkLevel('shepherd') * 1.5;
+    }
+
+    this.emit({
+      type: 'rescue',
+      x: s.x,
+      y: s.y,
+      kind: s.kind,
+      points,
+      combo: p.rescueCombo,
+    });
+    this.survivors.splice(idx, 1);
+  }
+
+  private updateBuddyDroid(dt: number): void {
+    const p = this.player;
+    if (p.buddyDroidTimer <= 0 && this.perkLevel('buddy_droid') <= 0) return;
+
+    // Seek nearby uncaptured Beasties/survivors within 240px of player, else orbit player
+    let targetSIdx = -1;
+    let bestSD2 = 240 * 240;
+    for (let i = 0; i < this.survivors.length; i++) {
+      const s = this.survivors[i]!;
+      if (s.capturedByEnemyId !== null) continue;
+      const d2 = distSq(p.x, p.y, s.x, s.y);
+      if (d2 < bestSD2) {
+        bestSD2 = d2;
+        targetSIdx = i;
+      }
+    }
+
+    let tx = p.x + Math.cos(this.time * 2.8) * 46;
+    let ty = p.y + Math.sin(this.time * 2.8) * 46;
+    let moveSpd = 210;
+    if (targetSIdx >= 0) {
+      const s = this.survivors[targetSIdx]!;
+      tx = s.x;
+      ty = s.y;
+      moveSpd = 270;
+    }
+
+    const dx = tx - p.buddyDroidX;
+    const dy = ty - p.buddyDroidY;
+    const d = Math.hypot(dx, dy);
+    if (d > 2) {
+      const step = Math.min(d, moveSpd * dt);
+      p.buddyDroidX = clamp(p.buddyDroidX + (dx / d) * step, 40, WORLD_W - 40);
+      p.buddyDroidY = clamp(p.buddyDroidY + (dy / d) * step, 40, WORLD_H - 40);
+    }
+
+    if (targetSIdx >= 0) {
+      const s = this.survivors[targetSIdx]!;
+      if (distSq(p.buddyDroidX, p.buddyDroidY, s.x, s.y) <= 24 * 24) {
+        this.rescueSurvivor(targetSIdx);
+      }
+    }
+
+    // Auto-fire cyan laser bolts at nearest enemy within 360px
+    p.buddyDroidFireTimer -= dt;
+    if (p.buddyDroidFireTimer <= 0) {
+      let bestE: EnemyState | null = null;
+      let bestED2 = 360 * 360;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i]!;
+        if (e.hp <= 0 || e.type === 'electrode') continue;
+        const d2 = distSq(p.buddyDroidX, p.buddyDroidY, e.x, e.y);
+        if (d2 < bestED2) {
+          bestED2 = d2;
+          bestE = e;
         }
-
-        this.emit({
-          type: 'rescue',
-          x: s.x,
-          y: s.y,
-          kind: s.kind,
-          points,
-          combo: p.rescueCombo,
+      }
+      if (bestE) {
+        p.buddyDroidFireTimer = 0.42;
+        const a = Math.atan2(bestE.y - p.buddyDroidY, bestE.x - p.buddyDroidX);
+        this.spawnProjectile({
+          owner: 'player',
+          damageType: 'laser',
+          x: p.buddyDroidX,
+          y: p.buddyDroidY,
+          vx: Math.cos(a) * 780,
+          vy: Math.sin(a) * 780,
+          radius: 3.5,
+          damage: 22 * this.getGlobalDamageMult(),
+          life: 0.7,
+          maxLife: 0.7,
+          pierce: 0,
+          bounces: 0,
+          knockback: 45,
+          hitIds: [],
+          color: '#22f3ff',
+          size: 3.5,
         });
-        this.survivors.splice(i, 1);
       }
     }
   }
@@ -2818,23 +2979,84 @@ export class GameSim {
 
     // Elemental Synergy Combos (only on direct hits to avoid infinite DoT loops)
     if (!isDot) {
-      const catalystMult = 1 + this.perkLevel('elemental_catalyst') * 0.3;
+      const catalyst = this.perkLevel('elemental_catalyst');
+      const catalystMult = 1 + catalyst * 0.35;
       if (damageType === 'fire' && e.poisonTimer > 0 && e.poisonStacks > 0) {
         this.triggerSynergy(e, 'toxic_blast', 42 * e.poisonStacks * catalystMult);
         e.poisonStacks = 0;
         e.poisonTimer = 0;
       } else if (damageType === 'lightning' && e.acidTimer > 0) {
         this.triggerSynergy(e, 'electrolysis', 0);
-        dmg *= 1.5 * (1 + this.perkLevel('elemental_catalyst') * 0.25);
+        dmg *= 1.5 * (1 + catalyst * 0.25);
         isCrit = true;
       } else if (damageType === 'laser' && e.empStunTimer > 0) {
         this.triggerSynergy(e, 'shatter_beam', 0);
-        dmg *= 1.5 * (1 + this.perkLevel('elemental_catalyst') * 0.25);
+        dmg *= 1.5 * (1 + catalyst * 0.25);
         isCrit = true;
       } else if (damageType === 'bullet' && e.slowTimer > 0) {
         this.triggerSynergy(e, 'execution', 0);
-        dmg *= 1.4 * (1 + this.perkLevel('elemental_catalyst') * 0.2);
+        dmg *= 1.4 * (1 + catalyst * 0.2);
         isCrit = true;
+      } else if (e.synergyCooldown <= 0) {
+        if (
+          (damageType === 'fire' && e.acidTimer > 0) ||
+          (damageType === 'acid' && e.burnTimer > 0)
+        ) {
+          dmg *= 1.25 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'thermite_melt', 24 * catalystMult);
+        } else if (
+          (damageType === 'timeslow' && e.burnTimer > 0) ||
+          (damageType === 'fire' && e.slowTimer > 0)
+        ) {
+          dmg *= 1.3 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.slowTimer = Math.max(e.slowTimer, 2.6);
+          e.burnTimer = 0;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'thermal_shock', 18 * catalystMult);
+        } else if (damageType === 'lightning' && e.burnTimer > 0) {
+          dmg *= 1.2 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.burnTimer = 0;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'plasma_overload', 20 * catalystMult);
+        } else if (
+          (damageType === 'emp' && e.poisonTimer > 0) ||
+          (damageType === 'poison' && e.empStunTimer > 0)
+        ) {
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'neurotoxin', 16 * catalystMult);
+        } else if (
+          (damageType === 'emp' && e.slowTimer > 0) ||
+          (damageType === 'timeslow' && e.empStunTimer > 0)
+        ) {
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'stasis_lock', 0);
+        } else if (damageType === 'bullet' && e.acidTimer > 0) {
+          dmg *= 1.25 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'armor_shred', 18 * catalystMult);
+        } else if (damageType === 'lightning' && e.slowTimer > 0) {
+          dmg *= 1.3 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'superconductor', 18 * catalystMult);
+        } else if (
+          (damageType === 'acid' && e.poisonTimer > 0) ||
+          (damageType === 'poison' && e.acidTimer > 0)
+        ) {
+          dmg *= 1.2 * (1 + catalyst * 0.25);
+          isCrit = true;
+          e.poisonStacks = Math.min(5, e.poisonStacks + 2);
+          e.poisonTimer = Math.max(e.poisonTimer, 5.0);
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'plague_melt', 0);
+        }
       }
     }
 
@@ -2919,22 +3141,153 @@ export class GameSim {
 
   private triggerSynergy(e: EnemyState, synergy: SynergyId, aoeDmg: number): void {
     const def = SYNERGY_DEFS[synergy];
+    const catalystScale = 1 + this.perkLevel('elemental_catalyst') * 0.3;
     this.telemetry.combos++;
-    this.player.score += synergy === 'toxic_blast' ? 120 : 60;
+    this.player.score +=
+      synergy === 'toxic_blast' || synergy === 'thermite_melt'
+        ? 120
+        : synergy === 'plasma_overload' ||
+            synergy === 'neurotoxin' ||
+            synergy === 'stasis_lock' ||
+            synergy === 'plague_melt'
+          ? 90
+          : 60;
     this.emit({ type: 'combo', x: e.x, y: e.y, synergy, label: def.label, color: def.color });
 
-    if (synergy === 'toxic_blast' && aoeDmg > 0) {
-      const radius = 95 * (1 + this.perkLevel('elemental_catalyst') * 0.3);
-      this.spawnShockwave(e.x, e.y, radius, 0.035, def.color, false);
-      this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
-      const r2 = radius * radius;
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        if (i >= this.enemies.length) continue;
-        const other = this.enemies[i]!;
-        if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-          this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+    switch (synergy) {
+      case 'toxic_blast': {
+        if (aoeDmg <= 0) break;
+        const radius = 95 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.035, def.color, false);
+        this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+          }
         }
+        break;
       }
+      case 'thermite_melt': {
+        const radius = 64 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.03, def.color, false);
+        this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+          }
+        }
+        this.spawnHazard('fire', e.x, e.y, 44 * catalystScale, 2.0, 20, 'player');
+        break;
+      }
+      case 'thermal_shock': {
+        const radius = 64 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+            other.slowTimer = Math.max(other.slowTimer, 1.2);
+            this.damageEnemy(other, aoeDmg, 'timeslow', 0, 0, true);
+          }
+        }
+        break;
+      }
+      case 'plasma_overload': {
+        const catalyst = this.perkLevel('elemental_catalyst');
+        const radius = 130 * catalystScale;
+        const maxArcs = 2 + catalyst * 2;
+        this.spawnShockwave(e.x, e.y, 70 * catalystScale, 0.026, def.color, false);
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        let arcs = 0;
+        for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
+          const other = nearby[i]!;
+          if (other.id === e.id || other.hp <= 0) continue;
+          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+            const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 5);
+            this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.2, maxLife: 0.2 });
+            this.emit({ type: 'lightning', points: pts, color: def.color });
+            this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
+            arcs++;
+          }
+        }
+        break;
+      }
+      case 'neurotoxin': {
+        const catalyst = this.perkLevel('elemental_catalyst');
+        const radius = 85 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp <= 0) continue;
+          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+            other.poisonTimer = Math.max(other.poisonTimer, 3.5);
+            other.poisonStacks = Math.min(5, other.poisonStacks + 1 + catalyst);
+            this.damageEnemy(other, aoeDmg, 'poison', 0, 0, true);
+          }
+        }
+        break;
+      }
+      case 'stasis_lock': {
+        const radius = 72 * catalystScale;
+        const wipeBullets =
+          this.perkLevel('elemental_catalyst') > 0 || this.perkLevel('emp_overcharge') > 0;
+        this.spawnShockwave(e.x, e.y, radius, 0.026, def.color, wipeBullets);
+        this.spawnHazard('timeslow', e.x, e.y, radius, 2.2, 0, 'player');
+        break;
+      }
+      case 'armor_shred': {
+        const radius = 58 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.022, def.color, false);
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp <= 0) continue;
+          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+            this.damageEnemy(other, aoeDmg, 'acid', 0, 0, true);
+          }
+        }
+        break;
+      }
+      case 'superconductor': {
+        const catalyst = this.perkLevel('elemental_catalyst');
+        const radius = 95 * catalystScale;
+        const maxArcs = 2 + catalyst;
+        this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        let arcs = 0;
+        for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
+          const other = nearby[i]!;
+          if (other.id === e.id || other.hp <= 0) continue;
+          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+            const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 4);
+            this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.18, maxLife: 0.18 });
+            this.emit({ type: 'lightning', points: pts, color: def.color });
+            this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
+            arcs++;
+          }
+        }
+        break;
+      }
+      case 'plague_melt': {
+        const radius = 56 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
+        this.spawnHazard('poison', e.x, e.y, radius, 2.5, 22 * catalystScale, 'player');
+        break;
+      }
+      default:
+        break;
     }
   }
 
@@ -3122,18 +3475,22 @@ export class GameSim {
     const rollOne = (): PowerupId => {
       const needHeal = this.player.hp < this.player.maxHp * 0.65;
       if (needHeal && this.rng.chance(0.45)) return 'medkit';
+      if (this.survivors.length > 0 && this.rng.chance(0.1)) return 'love_potion';
       const roll = this.rng.next();
-      if (roll < 0.16) return 'medkit';
-      if (roll < 0.27) return 'overdrive';
-      if (roll < 0.37) return 'shield';
-      if (roll < 0.46) return 'fire_bullets';
-      if (roll < 0.55) return 'double_xp';
-      if (roll < 0.64) return 'emp_nuke';
-      if (roll < 0.72) return 'reflex_boost';
-      if (roll < 0.80) return 'freeze';
-      if (roll < 0.87) return 'fireblast';
-      if (roll < 0.93) return 'shock_chain';
-      if (roll < 0.985) return 'nuke';
+      if (roll < 0.13) return 'medkit';
+      if (roll < 0.22) return 'overdrive';
+      if (roll < 0.30) return 'shield';
+      if (roll < 0.38) return 'fire_bullets';
+      if (roll < 0.45) return 'double_xp';
+      if (roll < 0.52) return 'emp_nuke';
+      if (roll < 0.59) return 'reflex_boost';
+      if (roll < 0.66) return 'freeze';
+      if (roll < 0.72) return 'fireblast';
+      if (roll < 0.78) return 'shock_chain';
+      if (roll < 0.85) return 'three_way';
+      if (roll < 0.91) return 'buddy_droid';
+      if (roll < 0.95) return 'nuke';
+      if (roll < 0.98) return 'floyd_prism';
       return 'energizer';
     };
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -3153,6 +3510,7 @@ export class GameSim {
       e.animPhase += dt * 6;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.dotEmitTimer > 0) e.dotEmitTimer = Math.max(0, e.dotEmitTimer - dt);
+      if (e.synergyCooldown > 0) e.synergyCooldown = Math.max(0, e.synergyCooldown - dt);
 
       // Status timers & DoT ticks
       if (e.acidTimer > 0) e.acidTimer = Math.max(0, e.acidTimer - dt);
@@ -4169,6 +4527,30 @@ export class GameSim {
       case 'energizer':
         p.energizerTimer = stackTimer(p.energizerTimer, 6.5);
         this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'ENERGIZER!', color: '#ffe875' });
+        break;
+      case 'love_potion':
+        p.lovePotionTimer = stackTimer(p.lovePotionTimer, 9.0);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'LOVE POTION!', color: '#ff79c6' });
+        break;
+      case 'three_way':
+        p.threeWayTimer = stackTimer(p.threeWayTimer, 10.0);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: '3-WAY SHOT!', color: '#22f3ff' });
+        break;
+      case 'buddy_droid':
+        if (p.buddyDroidTimer <= 0 && this.perkLevel('buddy_droid') <= 0) {
+          p.buddyDroidX = clamp(p.x + 36, 40, WORLD_W - 40);
+          p.buddyDroidY = p.y;
+        }
+        p.buddyDroidTimer = stackTimer(p.buddyDroidTimer, 16.0);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'BUDDY DROID!', color: '#22f3ff' });
+        break;
+      case 'floyd_prism':
+        p.score += 2500;
+        this.grantXp(450);
+        this.spawnShockwave(x, y, 220, 0.04, '#ff2a6d', false);
+        this.spawnShockwave(x, y, 165, 0.03, '#ffe875', false);
+        this.spawnShockwave(x, y, 110, 0.02, '#22f3ff', false);
+        this.emit({ type: 'pickup', x, y, kind: 'powerup', label: 'FLOYD PRISM! +2500', color: '#ffe875' });
         break;
       case 'nuke': {
         const radius = 270;

@@ -3,8 +3,10 @@ import { GameSim } from '../src/sim/GameSim';
 import { BOT_PROFILES, BalanceBot } from '../src/sim/bot/BalanceBot';
 import { QUESTS, STARTER_PERKS, STARTER_WEAPONS, getUnlockQuestForPerk, getUnlockQuestForWeapon } from '../src/sim/data/quests';
 import { ALL_PERK_IDS, PERK_DEFS, getPerkChoiceCount, rollPerkChoices } from '../src/sim/data/perks';
-import { ALL_WEAPON_IDS } from '../src/sim/data/weapons';
-import { FIXED_DT, emptyInput } from '../src/sim/types';
+import { ALL_WEAPON_IDS, WEAPON_DEFS } from '../src/sim/data/weapons';
+import { ENEMY_DEFS } from '../src/sim/data/enemies';
+import { LEVELS, getLevelDef } from '../src/sim/data/levels';
+import { CAMPAIGN_LEVELS, FIXED_DT, emptyInput } from '../src/sim/types';
 import { HighScoreStore, formatTime } from '../src/ui/HighScores';
 import { ProgressionStore } from '../src/ui/ProgressionStore';
 
@@ -43,7 +45,7 @@ describe('GameSim core mechanics', () => {
     expect(dx).toBeCloseTo(-dy, 1);
   });
 
-  it('applies all 8 damage types and triggers all 4 elemental synergies', () => {
+  it('applies all 8 damage types and triggers all 12 elemental synergies', () => {
     const sim = new GameSim({ seed: 101 });
     sim.enemies = [];
     sim.spawns = [];
@@ -51,31 +53,97 @@ describe('GameSim core mechanics', () => {
     const dummy = sim.spawnEnemy('boss_omegatron', 'any', 640, 420);
     dummy.hp = 50000;
     dummy.maxHp = 50000;
+    const neighbor = sim.spawnEnemy('hulk', 'any', 690, 420);
+    neighbor.hp = 5000;
+    neighbor.maxHp = 5000;
+    // Step once to populate the spatial grid before triggering AoE/arc synergies
+    sim.step(FIXED_DT, emptyInput());
+
+    const resetStatuses = (): void => {
+      dummy.burnTimer = 0;
+      dummy.acidTimer = 0;
+      dummy.poisonTimer = 0;
+      dummy.poisonStacks = 0;
+      dummy.empStunTimer = 0;
+      dummy.slowTimer = 0;
+      dummy.synergyCooldown = 0;
+    };
 
     // 1. Poison + Fire => TOXIC BLAST
+    resetStatuses();
     sim.damageEnemy(dummy, 20, 'poison', 0, 0);
     expect(dummy.poisonStacks).toBe(1);
-    const evFire = sim.step(FIXED_DT, emptyInput());
-    void evFire;
     sim.damageEnemy(dummy, 25, 'fire', 0, 0);
     expect(dummy.burnTimer).toBeGreaterThan(0);
 
     // 2. Acid + Lightning => ELECTROLYSIS
+    resetStatuses();
     sim.damageEnemy(dummy, 20, 'acid', 0, 0);
     expect(dummy.acidTimer).toBeGreaterThan(0);
     sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
 
     // 3. EMP + Laser => SHATTER BEAM
+    resetStatuses();
     sim.damageEnemy(dummy, 20, 'emp', 0, 0);
     expect(dummy.empStunTimer).toBeGreaterThan(0);
     sim.damageEnemy(dummy, 25, 'laser', 0, 0);
 
     // 4. Time-Slow + Bullet => EXECUTION
+    resetStatuses();
     sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
     expect(dummy.slowTimer).toBeGreaterThan(0);
     sim.damageEnemy(dummy, 25, 'bullet', 0, 0);
 
-    expect(sim.telemetry.combos).toBe(4);
+    // 5. Acid + Fire => THERMITE MELT
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'acid', 0, 0);
+    sim.damageEnemy(dummy, 25, 'fire', 0, 0);
+
+    // 6. Time-Slow + Fire => THERMAL SHOCK
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
+    sim.damageEnemy(dummy, 25, 'fire', 0, 0);
+
+    // 7. Fire + Lightning => PLASMA OVERLOAD (arcs to neighbor)
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'fire', 0, 0);
+    const arcsBefore = sim.lightningArcs.length;
+    sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
+    expect(sim.lightningArcs.length).toBeGreaterThan(arcsBefore);
+
+    // 8. Poison + EMP => NEUROTOXIN
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
+    sim.damageEnemy(dummy, 25, 'emp', 0, 0);
+
+    // 9. Time-Slow + EMP => STASIS LOCK (spawns free timeslow bubble)
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
+    sim.damageEnemy(dummy, 25, 'emp', 0, 0);
+    expect(sim.hazards.some((h) => h.kind === 'timeslow')).toBe(true);
+
+    // 10. Acid + Bullet => ARMOR SHRED
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'acid', 0, 0);
+    sim.damageEnemy(dummy, 25, 'bullet', 0, 0);
+
+    // 11. Time-Slow + Lightning => SUPERCONDUCTOR
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
+    sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
+
+    // 12. Poison + Acid => PLAGUE MELT
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
+    sim.damageEnemy(dummy, 25, 'acid', 0, 0);
+    expect(dummy.poisonStacks).toBeGreaterThanOrEqual(3);
+
+    expect(sim.telemetry.combos).toBe(12);
+    // Cooldown prevents rapid-fire synergy spam on the very next hit
+    expect(dummy.synergyCooldown).toBeGreaterThan(0);
+    sim.damageEnemy(dummy, 25, 'acid', 0, 0);
+    expect(sim.telemetry.combos).toBe(12);
+
     expect(sim.getDamageTypesUsed().sort()).toEqual([
       'acid',
       'bullet',
@@ -740,9 +808,9 @@ describe('GameSim core mechanics', () => {
     expect(sim.projectiles[0]!.id).toBe(2);
   });
 
-  it('Crimsonland 57-perk parity: 68 perks total, unlocks, prerequisites, choice counts, and exclusions', () => {
-    expect(ALL_PERK_IDS.length).toBe(68);
-    expect(STARTER_PERKS.length).toBe(32);
+  it('Crimsonland 57-perk parity: 69 perks total, unlocks, prerequisites, choice counts, and exclusions', () => {
+    expect(ALL_PERK_IDS.length).toBe(69);
+    expect(STARTER_PERKS.length).toBe(33);
 
     // Every non-starter perk is unlockable by a quest
     const starterSet = new Set(STARTER_PERKS);
@@ -1364,5 +1432,162 @@ describe('GameSim core mechanics', () => {
       total += expectedPts[i]!;
       expect(resSim.player.score).toBe(total);
     }
+  });
+
+  it('Track H: Llamatron Beasties, Love Potion, 3-Way overlay, Buddy Droid, and Floyd Prism', () => {
+    // 1. All 4 Beastie kinds rescue cleanly (+250 Beastie bonus on top of ladder)
+    const beastSim = new GameSim({ seed: 4001 });
+    beastSim.enemies = [];
+    beastSim.spawns = [];
+    beastSim.survivors = [];
+    beastSim.spawnEnemy('hulk', 'any', 80, 80);
+    const beasties = ['llama', 'sheep', 'goat', 'camel'] as const;
+    for (let i = 0; i < beasties.length; i++) {
+      beastSim.survivors.push({
+        id: 6000 + i,
+        kind: beasties[i]!,
+        x: beastSim.player.x,
+        y: beastSim.player.y,
+        prevX: beastSim.player.x,
+        prevY: beastSim.player.y,
+        vx: 0,
+        vy: 0,
+        radius: 13,
+        animPhase: 0,
+        panicTimer: 0,
+        capturedByEnemyId: null,
+        captureTimer: 0,
+        freeGraceTimer: 0,
+      });
+      beastSim.step(FIXED_DT, emptyInput());
+    }
+    expect(beastSim.player.rescueCount).toBe(4);
+    expect(beastSim.player.score).toBe((1000 + 2000 + 3000 + 4000) + 4 * 250);
+
+    // 2. Love Potion pulls uncaptured Beastie toward the player
+    const lpSim = new GameSim({ seed: 4002 });
+    lpSim.enemies = [];
+    lpSim.spawns = [];
+    lpSim.survivors = [];
+    lpSim.spawnEnemy('hulk', 'any', 80, 80);
+    lpSim.survivors.push({
+      id: 6100,
+      kind: 'sheep',
+      x: lpSim.player.x + 200,
+      y: lpSim.player.y,
+      prevX: lpSim.player.x + 200,
+      prevY: lpSim.player.y,
+      vx: 0,
+      vy: 0,
+      radius: 13,
+      animPhase: 0,
+      panicTimer: 0,
+      capturedByEnemyId: null,
+      captureTimer: 0,
+      freeGraceTimer: 0,
+    });
+    const startX = lpSim.survivors[0]!.x;
+    lpSim.collectPowerup('love_potion', lpSim.player.x, lpSim.player.y);
+    for (let i = 0; i < 20; i++) lpSim.step(FIXED_DT, emptyInput());
+    expect(lpSim.survivors[0]!.x).toBeLessThan(startX - 30);
+
+    // 3. Three-Way overlay fires 3 bolts per Pulse Pistol shot
+    const twSim = new GameSim({ seed: 4003 });
+    twSim.enemies = [];
+    twSim.spawns = [];
+    twSim.projectiles = [];
+    twSim.collectPowerup('three_way', twSim.player.x, twSim.player.y);
+    twSim.step(FIXED_DT, { ...emptyInput(), fire: true });
+    expect(twSim.projectiles.length).toBe(3);
+
+    // 4. Buddy Droid shoots nearby enemies & auto-rescues nearby Beasties
+    const bdSim = new GameSim({ seed: 4004 });
+    bdSim.enemies = [];
+    bdSim.spawns = [];
+    bdSim.survivors = [];
+    bdSim.projectiles = [];
+    bdSim.player.perks.buddy_droid = 1;
+    bdSim.player.buddyDroidX = bdSim.player.x + 40;
+    bdSim.player.buddyDroidY = bdSim.player.y;
+    bdSim.player.buddyDroidFireTimer = 0.01;
+    const bdTarget = bdSim.spawnEnemy('grunt', 'any', bdSim.player.x + 260, bdSim.player.y);
+    bdTarget.hp = 500;
+    bdSim.survivors.push({
+      id: 6200,
+      kind: 'camel',
+      x: bdSim.player.x + 48,
+      y: bdSim.player.y,
+      prevX: bdSim.player.x + 48,
+      prevY: bdSim.player.y,
+      vx: 0,
+      vy: 0,
+      radius: 13,
+      animPhase: 0,
+      panicTimer: 0,
+      capturedByEnemyId: null,
+      captureTimer: 0,
+      freeGraceTimer: 0,
+    });
+    bdSim.step(FIXED_DT, emptyInput());
+    expect(bdSim.player.rescueCount).toBe(1);
+    expect(bdSim.projectiles.length).toBeGreaterThanOrEqual(1);
+
+    // 5. Floyd Prism awards +2500 score and XP
+    const fpSim = new GameSim({ seed: 4005 });
+    const fpScore = fpSim.player.score;
+    const fpXpLvl = fpSim.player.xpLevel;
+    const fpXp = fpSim.player.xp;
+    fpSim.collectPowerup('floyd_prism', fpSim.player.x, fpSim.player.y);
+    expect(fpSim.player.score).toBe(fpScore + 2500);
+    expect(fpSim.player.xpLevel > fpXpLvl || fpSim.player.xp > fpXp).toBe(true);
+  });
+
+  it('defines a 30-sector campaign with continuous Endless Overdrive past Sector 30', () => {
+    expect(CAMPAIGN_LEVELS).toBe(30);
+    expect(LEVELS.length).toBe(30);
+
+    for (let i = 0; i < LEVELS.length; i++) {
+      const def = LEVELS[i]!;
+      expect(def.level).toBe(i + 1);
+      for (const g of def.groups) {
+        expect(ENEMY_DEFS[g.enemy]).toBeDefined();
+      }
+      if (def.starterWeaponDrop) {
+        expect(WEAPON_DEFS[def.starterWeaponDrop]).toBeDefined();
+      }
+      const expectedBoss = (i + 1) % 5 === 0;
+      expect(def.isBoss).toBe(expectedBoss);
+    }
+
+    const od31 = getLevelDef(31);
+    expect(od31.name).toBe('OVERDRIVE 31');
+    expect(od31.hpScale).toBeGreaterThan(5.0);
+
+    // Clearing Sector 10 advances to level_clear (then Sector 11), NOT victory
+    const s10 = new GameSim({ seed: 5010, mode: 'campaign', startLevel: 10 });
+    s10.spawns = [];
+    s10.enemies = [];
+    s10.step(FIXED_DT, emptyInput());
+    expect(s10.phase).toBe('level_clear');
+    for (let i = 0; i < 200 && s10.phase === 'level_clear'; i++) {
+      s10.step(FIXED_DT, emptyInput());
+    }
+    expect(s10.levelNumber).toBe(11);
+    expect(s10.phase).toBe('playing');
+
+    // Clearing Sector 30 triggers victory, continueEndless enters Sector 31, and clearing 31 loops to level_clear
+    const s30 = new GameSim({ seed: 5030, mode: 'campaign', startLevel: 30 });
+    s30.spawns = [];
+    s30.enemies = [];
+    s30.step(FIXED_DT, emptyInput());
+    expect(s30.phase).toBe('victory');
+
+    s30.continueEndless();
+    expect(s30.levelNumber).toBe(31);
+    expect(s30.phase).toBe('playing');
+    s30.spawns = [];
+    s30.enemies = [];
+    s30.step(FIXED_DT, emptyInput());
+    expect(s30.phase).toBe('level_clear');
   });
 });

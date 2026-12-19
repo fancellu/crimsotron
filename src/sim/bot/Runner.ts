@@ -40,7 +40,7 @@ export interface ProfileSummary {
 export function runBotGame(
   profile: BotProfile,
   seed: number,
-  maxSimSeconds = 360
+  maxSimSeconds = 1200
 ): RunResult {
   const sim = new GameSim({
     seed,

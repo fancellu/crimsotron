@@ -68,6 +68,39 @@ const FLOOR_THEMES: readonly FloorTheme[] = [
     hazardA: '#ff6a1a',
     hazardB: '#16090e',
   },
+  // 5: Cryo Vault (arctic azure containment)
+  {
+    bg: '#0d1624',
+    tileA: '#111d30',
+    tileB: '#0f1929',
+    grid: '#1d304d',
+    circuit: '#224066',
+    border: '#38bdf8',
+    hazardA: '#38bdf8',
+    hazardB: '#09111c',
+  },
+  // 6: Acid Foundry (bio-hazard toxic vat)
+  {
+    bg: '#111a12',
+    tileA: '#162217',
+    tileB: '#131d14',
+    grid: '#243825',
+    circuit: '#2f4c2f',
+    border: '#a3e635',
+    hazardA: '#a3e635',
+    hazardB: '#0b120c',
+  },
+  // 7: Omega Sanctum (royal singularity chamber)
+  {
+    bg: '#160e24',
+    tileA: '#1d1230',
+    tileB: '#190f29',
+    grid: '#311f4f',
+    circuit: '#452669',
+    border: '#facc15',
+    hazardA: '#facc15',
+    hazardB: '#10091a',
+  },
 ];
 
 /**

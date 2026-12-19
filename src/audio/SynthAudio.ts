@@ -1,4 +1,4 @@
-import type { DamageType, SimEvent } from '../sim/types';
+import type { DamageType, SimEvent, WeaponId } from '../sim/types';
 
 type VoiceCategory = 'fire' | 'explosion' | 'impact' | 'ui';
 
@@ -17,6 +17,12 @@ type SfxKey =
   | 'fire_timeslow'
   | 'fire_poison'
   | 'fire_lightning'
+  | 'fire_pulse'
+  | 'fire_ion_rapid'
+  | 'fire_shotgun'
+  | 'fire_rocket'
+  | 'fire_rail'
+  | 'fire_blade'
   | 'pop_default'
   | 'pop_emp'
   | 'pop_acid'
@@ -269,7 +275,7 @@ export class SynthAudio {
 
       switch (ev.type) {
         case 'fire':
-          this.playFire(ev.damageType);
+          this.playFire(ev.damageType, ev.weaponId);
           triggeredThisBatch++;
           break;
         case 'hit':
@@ -326,8 +332,8 @@ export class SynthAudio {
           triggeredThisBatch++;
           break;
         case 'rescue':
-          if (ev.kind === 'llama') {
-            this.playBuffered('llama_bleat', 'ui', 0.32, 0.95 + Math.random() * 0.1);
+          if (ev.kind !== 'human') {
+            this.playBuffered('llama_bleat', 'ui', 0.32, 0.95 + Math.random() * 0.15);
           } else {
             this.playArpeggio([587, 784, 1046], 0.048, 'triangle', 0.2);
           }
@@ -403,7 +409,13 @@ export class SynthAudio {
     const buf = this.sfxBuffers.get(key);
     if (!buf) {
       // Fallback noise+tone synth during the brief initial bake window
-      if (key.startsWith('explosion') || key === 'fire_fire' || key === 'shatter_noise') {
+      if (
+        key.startsWith('explosion') ||
+        key === 'fire_fire' ||
+        key === 'fire_shotgun' ||
+        key === 'fire_rocket' ||
+        key === 'shatter_noise'
+      ) {
         this.playNoiseFallback(cat, key === 'shatter_noise' ? 0.09 : 0.26, key === 'shatter_noise' ? 3800 : 650, volume, critical);
       } else {
         const startHz = key.includes('laser') ? 1200 : key.startsWith('hurt') ? 190 : 320;
@@ -646,33 +658,170 @@ export class SynthAudio {
     osc.stop(end);
   }
 
-  private playFire(damageType: DamageType): void {
-    const jitter = 0.94 + Math.random() * 0.12;
-    const key: SfxKey =
-      damageType === 'bullet'
-        ? 'fire_bullet'
-        : damageType === 'fire'
-          ? 'fire_fire'
-          : damageType === 'laser'
-            ? 'fire_laser'
-            : damageType === 'acid'
-              ? 'fire_acid'
-              : damageType === 'emp'
-                ? 'fire_emp'
-                : damageType === 'timeslow'
-                  ? 'fire_timeslow'
-                  : damageType === 'poison'
-                    ? 'fire_poison'
-                    : 'fire_lightning';
-    const vol =
-      damageType === 'emp'
-        ? 0.3
-        : damageType === 'poison'
-          ? 0.18
-          : damageType === 'laser' || damageType === 'acid'
-            ? 0.22
-            : 0.24;
-    this.playBuffered(key, 'fire', vol, jitter);
+  private playFire(damageType: DamageType, weaponId: WeaponId): void {
+    const jitter = 0.95 + Math.random() * 0.1;
+    let key: SfxKey;
+    let rate = 1.0;
+    let vol = 0.24;
+
+    switch (weaponId) {
+      case 'pulse_gun':
+        key = 'fire_pulse';
+        rate = 1.0;
+        vol = 0.24;
+        break;
+      case 'ion_minigun':
+        key = 'fire_ion_rapid';
+        rate = 1.08;
+        vol = 0.22;
+        break;
+      case 'ion_rifle':
+        key = 'fire_ion_rapid';
+        rate = 0.76;
+        vol = 0.28;
+        break;
+      case 'ion_shotgun':
+        key = 'fire_shotgun';
+        rate = 1.28;
+        vol = 0.28;
+        break;
+      case 'ion_cannon':
+        key = 'fire_emp';
+        rate = 0.72;
+        vol = 0.34;
+        break;
+      case 'emp_disruptor':
+        key = 'fire_emp';
+        rate = 1.0;
+        vol = 0.3;
+        break;
+      case 'pulse_pistol':
+        key = 'fire_bullet';
+        rate = 0.84;
+        vol = 0.26;
+        break;
+      case 'assault_rifle':
+        key = 'fire_bullet';
+        rate = 1.08;
+        vol = 0.22;
+        break;
+      case 'rapid_smg':
+        key = 'fire_bullet';
+        rate = 1.32;
+        vol = 0.18;
+        break;
+      case 'vulcan_minigun':
+        key = 'fire_bullet';
+        rate = 1.18;
+        vol = 0.2;
+        break;
+      case 'mean_minigun':
+        key = 'fire_bullet';
+        rate = 0.72;
+        vol = 0.28;
+        break;
+      case 'scattergun':
+        key = 'fire_shotgun';
+        rate = 1.0;
+        vol = 0.3;
+        break;
+      case 'sawed_off':
+        key = 'fire_shotgun';
+        rate = 0.86;
+        vol = 0.32;
+        break;
+      case 'jackhammer':
+        key = 'fire_shotgun';
+        rate = 1.2;
+        vol = 0.24;
+        break;
+      case 'plasma_shotgun':
+        key = 'fire_shotgun';
+        rate = 1.34;
+        vol = 0.26;
+        break;
+      case 'gauss_shotgun':
+        key = 'fire_rail';
+        rate = 1.18;
+        vol = 0.3;
+        break;
+      case 'helios_rail':
+        key = 'fire_rail';
+        rate = 1.0;
+        vol = 0.34;
+        break;
+      case 'plasma_cannon':
+        key = 'fire_rail';
+        rate = 0.7;
+        vol = 0.36;
+        break;
+      case 'plasma_minigun':
+        key = 'fire_laser';
+        rate = 1.26;
+        vol = 0.19;
+        break;
+      case 'multi_plasma':
+        key = 'fire_laser';
+        rate = 0.84;
+        vol = 0.26;
+        break;
+      case 'splitter_gun':
+        key = 'fire_laser';
+        rate = 1.12;
+        vol = 0.24;
+        break;
+      case 'blade_gun':
+        key = 'fire_blade';
+        rate = 1.0;
+        vol = 0.26;
+        break;
+      case 'rocket_launcher':
+      case 'napalm_launcher':
+        key = 'fire_rocket';
+        rate = 0.86;
+        vol = 0.3;
+        break;
+      case 'rocket_minigun':
+      case 'seeker_rockets':
+      case 'seeker_swarm':
+        key = 'fire_rocket';
+        rate = 1.22;
+        vol = 0.24;
+        break;
+      case 'blow_torch':
+        key = 'fire_fire';
+        rate = 1.36;
+        vol = 0.18;
+        break;
+      default:
+        key =
+          damageType === 'bullet'
+            ? 'fire_bullet'
+            : damageType === 'fire'
+              ? 'fire_fire'
+              : damageType === 'laser'
+                ? 'fire_laser'
+                : damageType === 'acid'
+                  ? 'fire_acid'
+                  : damageType === 'emp'
+                    ? 'fire_emp'
+                    : damageType === 'timeslow'
+                      ? 'fire_timeslow'
+                      : damageType === 'poison'
+                        ? 'fire_poison'
+                        : 'fire_lightning';
+        vol =
+          damageType === 'emp'
+            ? 0.3
+            : damageType === 'poison'
+              ? 0.18
+              : damageType === 'laser' || damageType === 'acid'
+                ? 0.22
+                : 0.24;
+        break;
+    }
+
+    this.playBuffered(key, 'fire', vol, rate * jitter);
   }
 
   private playPop(damageType: DamageType): void {
@@ -796,6 +945,31 @@ export class SynthAudio {
     await bake('fire_lightning', 0.085, (c, nb) => {
       addTone(c, 1750, 260, 0.075, 'sawtooth', 0.65);
       addNoise(c, nb, 0.06, 3600, 0.6, 'highpass');
+    });
+    await bake('fire_pulse', 0.075, (c, nb) => {
+      addTone(c, 740, 240, 0.065, 'sine', 0.85);
+      addNoise(c, nb, 0.03, 2600, 0.38, 'highpass');
+    });
+    await bake('fire_ion_rapid', 0.09, (c, nb) => {
+      addTone(c, 1620, 440, 0.08, 'sawtooth', 0.72);
+      addNoise(c, nb, 0.065, 3400, 0.55, 'bandpass');
+    });
+    await bake('fire_shotgun', 0.16, (c, nb) => {
+      addNoise(c, nb, 0.14, 1500, 0.85, 'lowpass');
+      addTone(c, 175, 46, 0.13, 'triangle', 0.8);
+    });
+    await bake('fire_rocket', 0.2, (c, nb) => {
+      addNoise(c, nb, 0.19, 1100, 0.85, 'bandpass');
+      addTone(c, 220, 68, 0.12, 'sawtooth', 0.55);
+    });
+    await bake('fire_rail', 0.22, (c, nb) => {
+      addTone(c, 980, 78, 0.2, 'sawtooth', 0.75);
+      addTone(c, 1960, 390, 0.15, 'sine', 0.45);
+      addNoise(c, nb, 0.05, 3200, 0.5, 'highpass');
+    });
+    await bake('fire_blade', 0.11, (c, nb) => {
+      addTone(c, 2150, 880, 0.095, 'triangle', 0.75);
+      addNoise(c, nb, 0.08, 4200, 0.55, 'bandpass');
     });
     await bake('pop_default', 0.1, (c, nb) => {
       addTone(c, 190, 55, 0.09, 'triangle', 0.75);

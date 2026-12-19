@@ -108,6 +108,54 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     color: '#d8b4fe',
     description: 'Time-Slow + Bullet deals +40% crit execution damage.',
   },
+  thermite_melt: {
+    id: 'thermite_melt',
+    label: 'THERMITE MELT!',
+    color: '#ff8c00',
+    description: 'Fire + Acid deals +25% crit, 64px blast & brief scorching crater.',
+  },
+  thermal_shock: {
+    id: 'thermal_shock',
+    label: 'THERMAL SHOCK!',
+    color: '#f472b6',
+    description: 'Fire + Time-Slow deals +30% crit & spreads slow.',
+  },
+  plasma_overload: {
+    id: 'plasma_overload',
+    label: 'PLASMA OVERLOAD!',
+    color: '#38bdf8',
+    description: 'Lightning + Burning deals +20% crit & arcs to nearby foes.',
+  },
+  neurotoxin: {
+    id: 'neurotoxin',
+    label: 'NEUROTOXIN!',
+    color: '#a3e635',
+    description: 'EMP + Poison spreads venom stacks across an 85px wave.',
+  },
+  stasis_lock: {
+    id: 'stasis_lock',
+    label: 'STASIS LOCK!',
+    color: '#818cf8',
+    description: 'EMP + Time-Slow drops a time bubble (clears bullets w/ Catalyst/EMP).',
+  },
+  armor_shred: {
+    id: 'armor_shred',
+    label: 'ARMOR SHRED!',
+    color: '#bef264',
+    description: 'Bullet + Acid deals +25% crit & splashes corrosive shrapnel.',
+  },
+  superconductor: {
+    id: 'superconductor',
+    label: 'SUPERCONDUCTOR!',
+    color: '#67e8f9',
+    description: 'Lightning + Time-Slow deals +30% crit & arcs to nearby foes.',
+  },
+  plague_melt: {
+    id: 'plague_melt',
+    label: 'PLAGUE MELT!',
+    color: '#4ade80',
+    description: 'Acid + Poison adds +2 Venom stacks & spawns a poison cloud.',
+  },
 };
 
 export function getTypeTagMultiplier(damageType: DamageType, tags: readonly EnemyTag[]): number {

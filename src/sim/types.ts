@@ -2,7 +2,7 @@ export const WORLD_W = 1280;
 export const WORLD_H = 840;
 export const FIXED_DT = 1 / 60;
 export const MAX_SLOTS = 3;
-export const CAMPAIGN_LEVELS = 10;
+export const CAMPAIGN_LEVELS = 30;
 
 export type DamageType =
   | 'bullet'
@@ -96,9 +96,27 @@ export type PowerupId =
   | 'fireblast'
   | 'shock_chain'
   | 'energizer'
-  | 'nuke';
+  | 'nuke'
+  | 'love_potion'
+  | 'three_way'
+  | 'buddy_droid'
+  | 'floyd_prism';
 
-export type SynergyId = 'toxic_blast' | 'electrolysis' | 'shatter_beam' | 'execution';
+export type SurvivorKind = 'human' | 'llama' | 'sheep' | 'goat' | 'camel';
+
+export type SynergyId =
+  | 'toxic_blast'
+  | 'electrolysis'
+  | 'shatter_beam'
+  | 'execution'
+  | 'thermite_melt'
+  | 'thermal_shock'
+  | 'plasma_overload'
+  | 'neurotoxin'
+  | 'stasis_lock'
+  | 'armor_shred'
+  | 'superconductor'
+  | 'plague_melt';
 
 export type PerkId =
   | 'fast_loader'
@@ -169,7 +187,9 @@ export type PerkId =
   | 'fire_cough'
   | 'living_fortress'
   | 'tough_reloader'
-  | 'lifeline_50_50';
+  | 'lifeline_50_50'
+  // Llamatron Track H perk
+  | 'buddy_droid';
 
 export interface InputFrame {
   moveX: number;
@@ -284,6 +304,13 @@ export interface PlayerState {
   doctorTargetId: number | null;
   telekineticTargetId: number | null;
   telekineticTimer: number;
+  // Track H: Llamatron power-up / Buddy Droid states
+  lovePotionTimer: number;
+  threeWayTimer: number;
+  buddyDroidTimer: number;
+  buddyDroidX: number;
+  buddyDroidY: number;
+  buddyDroidFireTimer: number;
 }
 
 export type InputDevice = 'kbm' | 'gamepad' | 'touch';
@@ -340,6 +367,7 @@ export interface EnemyState {
   evilEyeFrozen: boolean;
   dotEmitTimer: number;
   dotAccumDmg: number;
+  synergyCooldown: number;
   queryStamp: number;
 }
 
@@ -419,7 +447,7 @@ export interface PickupState {
 
 export interface SurvivorState {
   id: number;
-  kind: 'human' | 'llama';
+  kind: SurvivorKind;
   x: number;
   y: number;
   prevX: number;
@@ -544,10 +572,10 @@ export type SimEvent =
   | { type: 'weapon_swap'; x: number; y: number; weaponId: WeaponId }
   | { type: 'reload'; x: number; y: number; weaponId: WeaponId }
   | { type: 'dash'; x: number; y: number; dx: number; dy: number }
-  | { type: 'rescue'; x: number; y: number; kind: 'human' | 'llama'; points: number; combo: number }
-  | { type: 'abduct_start'; x: number; y: number; kind: 'human' | 'llama'; byBrain: boolean }
-  | { type: 'abduct_freed'; x: number; y: number; kind: 'human' | 'llama' }
-  | { type: 'abduct_lost'; x: number; y: number; kind: 'human' | 'llama' }
+  | { type: 'rescue'; x: number; y: number; kind: SurvivorKind; points: number; combo: number }
+  | { type: 'abduct_start'; x: number; y: number; kind: SurvivorKind; byBrain: boolean }
+  | { type: 'abduct_freed'; x: number; y: number; kind: SurvivorKind }
+  | { type: 'abduct_lost'; x: number; y: number; kind: SurvivorKind }
   | { type: 'convert'; x: number; y: number }
   | { type: 'player_hurt'; x: number; y: number; amount: number; shielded: boolean; source: EnemyId }
   | { type: 'level_up'; level: number; x: number; y: number }

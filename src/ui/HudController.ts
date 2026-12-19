@@ -8,7 +8,7 @@ import {
   getUnlockQuestForWeapon,
 } from '../sim/data/quests';
 import { ALL_WEAPON_IDS, WEAPON_DEFS } from '../sim/data/weapons';
-import { MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
+import { CAMPAIGN_LEVELS, MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
 import { formatTime, type HighScoreStore, type ScoreMode } from './HighScores';
@@ -254,6 +254,9 @@ export class HudController {
       { cls: 'buff cyan hidden', prefix: 'FREEZE' },
       { cls: 'buff gold hidden', prefix: 'ENERGIZER' },
       { cls: 'buff fire hidden', prefix: 'DEATH CLOCK' },
+      { cls: 'buff fire hidden', prefix: 'LOVE POTION' },
+      { cls: 'buff cyan hidden', prefix: '3-WAY SHOT' },
+      { cls: 'buff cyan hidden', prefix: 'BUDDY DROID' },
     ];
     this.buffsEl.innerHTML = '';
     for (const d of defs) {
@@ -742,7 +745,10 @@ export class HudController {
       }
       enemyCountText = `${pending} HOSTILES`;
     } else {
-      sectorText = `SECTOR ${sim.levelNumber}`;
+      sectorText =
+        sim.levelNumber <= CAMPAIGN_LEVELS
+          ? `SECTOR ${sim.levelNumber} / ${CAMPAIGN_LEVELS}`
+          : `OVERDRIVE ${sim.levelNumber}`;
       sectorSub = sim.levelDef.name;
       let pending = sim.enemies.length;
       for (let i = 0; i < sim.spawns.length; i++) {
@@ -772,7 +778,14 @@ export class HudController {
       this.bossBar.classList.toggle('hidden', !bossVisible);
     }
     if (boss) {
-      const bName = ENEMY_DEFS[boss.type].name;
+      let bossCount = 0;
+      for (let i = 0; i < sim.enemies.length; i++) {
+        if (sim.enemies[i]!.tags.includes('boss')) bossCount++;
+      }
+      const bName =
+        bossCount > 1
+          ? `${ENEMY_DEFS[boss.type].name} (×${bossCount})`
+          : ENEMY_DEFS[boss.type].name;
       if (bName !== this.lastBossName) {
         this.lastBossName = bName;
         this.bossName.textContent = bName;
@@ -794,6 +807,9 @@ export class HudController {
     this.updateBuffNode(6, p.freezeTimer);
     this.updateBuffNode(7, p.energizerTimer);
     this.updateBuffNode(8, p.deathClockTimer);
+    this.updateBuffNode(9, p.lovePotionTimer);
+    this.updateBuffNode(10, p.threeWayTimer);
+    this.updateBuffNode(11, p.buddyDroidTimer);
 
     // Owned perks chips (on HUD + inside Pause menu)
     this.renderOwnedPerks(sim);
@@ -859,7 +875,12 @@ export class HudController {
               ? `QUEST ${sim.questDef.id} CLEARED!`
               : `QUEST ${sim.questDef.id} FAILED`;
         } else {
-          this.endTitle.textContent = screen === 'victory' ? 'SECTOR SECURED!' : 'SIGNAL LOST';
+          this.endTitle.textContent =
+            screen === 'victory'
+              ? sim.mode === 'campaign'
+                ? 'ALL 30 SECTORS SECURED!'
+                : 'SECTOR SECURED!'
+              : 'SIGNAL LOST';
         }
         this.endTitle.className = `end-title ${screen === 'victory' ? 'win' : 'lose'}`;
         this.endContinueBtn.classList.toggle('hidden', screen !== 'victory' || sim.mode !== 'campaign');

@@ -6,7 +6,7 @@ import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { getNextQuest, getQuestById } from './sim/data/quests';
 import { GameSim } from './sim/GameSim';
-import { FIXED_DT, type GameMode } from './sim/types';
+import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode } from './sim/types';
 import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
@@ -45,13 +45,26 @@ function syncSettings(): void {
 const params = new URLSearchParams(window.location.search);
 const paramBot = params.get('bot') === '1';
 const rawLevel = Number(params.get('level') ?? '0');
-const paramLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(10, Math.floor(rawLevel)) : 1;
+const paramLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(CAMPAIGN_LEVELS, Math.floor(rawLevel)) : 1;
 const paramHoldPerk = params.get('holdPerk') === '1';
 
 function equipDemoLoadout(targetSim: GameSim, level: number): void {
   if (level <= 1) return;
   const p = targetSim.player;
-  if (level >= 8) {
+  if (level >= 18) {
+    p.slots[0] = targetSim.makeWeaponSlot('plasma_cannon');
+    p.slots[1] = targetSim.makeWeaponSlot('ion_shotgun');
+    p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
+    p.activeSlot = 0;
+    p.perks.elemental_catalyst = 1;
+    p.perks.regeneration = 1;
+    p.perks.high_voltage = 1;
+    p.perks.thick_skinned = 1;
+    p.maxHp = 165;
+    p.hp = 165;
+    p.shield = 60;
+    p.xpLevel = 18;
+  } else if (level >= 8) {
     p.slots[0] = targetSim.makeWeaponSlot('napalm_launcher');
     p.slots[1] = targetSim.makeWeaponSlot('helios_rail');
     p.slots[2] = targetSim.makeWeaponSlot('stormcaster');

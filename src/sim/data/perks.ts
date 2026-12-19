@@ -741,6 +741,16 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     botPriority: 20,
     isOneShot: true,
   },
+  buddy_droid: {
+    id: 'buddy_droid',
+    name: 'Buddy Droid',
+    tag: 'UTILITY',
+    color: '#22f3ff',
+    description: 'Permanent Llamatron helper droid shoots foes & rescues Beasties.',
+    maxStacks: 1,
+    weight: 7,
+    botPriority: 82,
+  },
 };
 
 export const ALL_PERK_IDS: readonly PerkId[] = Object.keys(PERK_DEFS) as PerkId[];

@@ -18,7 +18,7 @@ export const STARTER_WEAPONS: readonly WeaponId[] = [
   'rapid_smg',
 ];
 
-/** 32 core starter perks (15 originals + 17 always-available Crimsonland perks). */
+/** 33 core starter perks (15 originals + 17 always-available Crimsonland + Buddy Droid). */
 export const STARTER_PERKS: readonly PerkId[] = [
   'fast_loader',
   'sharpshooter',
@@ -53,6 +53,7 @@ export const STARTER_PERKS: readonly PerkId[] = [
   'living_fortress',
   'tough_reloader',
   'lifeline_50_50',
+  'buddy_droid',
 ];
 
 export interface QuestDef {

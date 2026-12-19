@@ -87,6 +87,10 @@ export class PixelSprites {
   public readonly enemyFlashes: Record<EnemyId, SpriteEntry[]>;
   public readonly humanFrames: SpriteEntry[];
   public readonly llamaFrames: SpriteEntry[];
+  public readonly sheepFrames: SpriteEntry[];
+  public readonly goatFrames: SpriteEntry[];
+  public readonly camelFrames: SpriteEntry[];
+  public readonly buddyDroidFrames: SpriteEntry[];
   public readonly crate: SpriteEntry;
   public readonly powerups: Record<PowerupId, SpriteEntry>;
 
@@ -639,6 +643,108 @@ export class PixelSprites {
       ),
     ];
 
+    // Llamatron Beasties: Sheep, Goat & Camel!
+    const shPal = { w: '#f8fafc', c: '#cbd5e1', d: '#334155', p: '#ff79c6' };
+    this.sheepFrames = [
+      buildSprite(
+        [
+          '.wwww...',
+          'wwwwwdd.',
+          'wwcwwpd.',
+          'wwwwwd..',
+          '.d...d..',
+        ],
+        shPal
+      ),
+      buildSprite(
+        [
+          '.wwww...',
+          'wwwwwdd.',
+          'wwcwwpd.',
+          'wwwwwd..',
+          '..d.d...',
+        ],
+        shPal
+      ),
+    ];
+    const gtPal = { g: '#d6d3d1', d: '#44403c', y: '#ffe875', c: '#22f3ff' };
+    this.goatFrames = [
+      buildSprite(
+        [
+          'd..d....',
+          '.gg.....',
+          'gygc....',
+          '.gggggg.',
+          '.g.g..g.',
+          '.d.d..d.',
+        ],
+        gtPal
+      ),
+      buildSprite(
+        [
+          'd..d....',
+          '.gg.....',
+          'gygc....',
+          '.gggggg.',
+          '..g..g..',
+          '..d..d..',
+        ],
+        gtPal
+      ),
+    ];
+    const cmPal = { t: '#fbbf24', o: '#d97706', d: '#451a03', c: '#22f3ff' };
+    this.camelFrames = [
+      buildSprite(
+        [
+          'tt......',
+          'tc.ttt..',
+          't.tooot.',
+          'ttttttt.',
+          't..t..t.',
+          'd..d..d.',
+        ],
+        cmPal
+      ),
+      buildSprite(
+        [
+          'tt......',
+          'tc.ttt..',
+          't.tooot.',
+          'ttttttt.',
+          '.t.t.t..',
+          '.d.d.d..',
+        ],
+        cmPal
+      ),
+    ];
+
+    // Llamatron Buddy Droid helper companion
+    const bdPal = { c: '#22f3ff', w: '#ffffff', y: '#ffe875', d: '#1e293b' };
+    this.buddyDroidFrames = [
+      buildSprite(
+        [
+          '..yy..',
+          '.cccc.',
+          'ccwwcc',
+          'cdyydc',
+          '.cccc.',
+          '..cc..',
+        ],
+        bdPal
+      ),
+      buildSprite(
+        [
+          '..cc..',
+          '.cccc.',
+          'cdwwdc',
+          'ccyycc',
+          '.cccc.',
+          '..yy..',
+        ],
+        bdPal
+      ),
+    ];
+
     // Weapon crate base (tinted border added dynamically when drawing)
     this.crate = buildSprite(
       [
@@ -798,6 +904,54 @@ export class PixelSprites {
           '.rrrrrr.',
         ],
         { r: '#ff2a6d', y: '#ff9f1c', w: '#ffffff' }
+      ),
+      love_potion: buildSprite(
+        [
+          '.pp..pp.',
+          'pwwppppp',
+          'pwpppppp',
+          'pppppppp',
+          '.pppppp.',
+          '..pppp..',
+          '...pp...',
+        ],
+        { p: '#ff2a6d', w: '#ffffff' }
+      ),
+      three_way: buildSprite(
+        [
+          'c..yy..c',
+          '.c.yy.c.',
+          '..cyyc..',
+          '...ww...',
+          '..cyyc..',
+          '...yy...',
+          '...cc...',
+        ],
+        { c: '#22f3ff', y: '#ffe875', w: '#ffffff' }
+      ),
+      buddy_droid: buildSprite(
+        [
+          '..yyyy..',
+          '.cccccc.',
+          'ccwwwwcc',
+          'cdyccydc',
+          '.cccccc.',
+          '..c..c..',
+          '..y..y..',
+        ],
+        { c: '#22f3ff', y: '#ffe875', w: '#ffffff', d: '#1e293b' }
+      ),
+      floyd_prism: buildSprite(
+        [
+          '...ww...',
+          '..w..w..',
+          '..w..wr.',
+          '.w.cc.yo',
+          '.w.pp.gg',
+          'w.yyyy.b',
+          'wwwwwwww',
+        ],
+        { w: '#ffffff', r: '#ff2a6d', o: '#ff6a1a', y: '#ffe875', g: '#4ade80', b: '#38bdf8', c: '#22f3ff', p: '#c084fc' }
       ),
     };
   }

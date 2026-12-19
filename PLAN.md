@@ -10,7 +10,7 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 
 - [x] **Instant Retro-Arcade Joy**: Crisp pixel sprites at low internal resolution (`~480×270`), persistent scorch/ichor decals on the arena floor, glowing GLSL phosphor bloom, shockwave distortion, hitstop, screen shake, and synthesized sound effects.
 - [x] **Gentle Onboarding → Relentless Escalation**: Level 1 (*Boot Sector*) is short, clean, and welcoming so players immediately feel awesome with diagonal kiting, weapon drops, llama rescues, and their first perk. By Level 10 (*OMEGA-TRON*), the arena erupts with armored Hulks, shielded Enforcers, survivor-hunting Brains, Spawner Nests, and multi-phase bosses.
-- [x] **Elemental Mastery & Synergy**: Eight distinct damage types interact with enemy resistances/tags and combine into four juicy elemental synergy reactions.
+- [x] **Elemental Mastery & Synergy**: Eight distinct damage types interact with enemy resistances/tags and combine into twelve juicy elemental synergy reactions.
 - [x] **Pure Deterministic Simulation**: All gameplay lives under `src/sim/` with **zero DOM, Canvas, WebGL, or Audio imports**, stepping at a fixed `60 Hz` tick with a seeded PRNG (`mulberry32`).
 - [x] **Bot-First Balance Verification**: Modeled after `tower-warden`'s `BalanceBot`, five scripted skill/ablation profiles (`casual`, `solid`, `expert`, `noPerks`, `pistolOnly`) play the full campaign headlessly to catch bugs, invariants, softlocks, and balance regressions automatically.
 - [x] **Universal Dialog Accessibility Invariant**: *Every dialog/overlay (`#title-screen`, `#perk-screen`, `#pause-screen`, `#end-screen`) MUST be 100% navigable and actionable from both Keyboard and Controller (Gamepad) without touching a mouse.* Enforced by `MenuNavigator` (`src/ui/MenuNavigator.ts`) and tested by `tests/dialogs.test.ts`.
@@ -31,11 +31,19 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 | **Poison** | `#42e66a` | Stacks up to `5×` **Venom** DoT; toxic cloud on death | Crowds / high-HP `bio` |
 | **Lightning** | `#69c8ff` | Instant chain arcs jumping across nearby targets | Clusters / swarms |
 
-### Elemental Synergy Combos
+### Elemental Synergy Combos (12 Reactions)
 - [x] **Fire + Poison → TOXIC BLAST**: Explosive ignition burst dealing AoE damage around the target.
 - [x] **Acid + Lightning → ELECTROLYSIS**: `+50%` arc damage and `+1` extra lightning chain jump.
 - [x] **EMP + Laser → SHATTER BEAM**: `+50%` critical laser burst through stunned/shielded electronics.
 - [x] **Time-Slow + Bullet → EXECUTION**: `+40%` critical execution damage on chrono-slowed enemies.
+- [x] **Fire + Acid → THERMITE MELT**: Molten 64px blast (`+25%` crit) & brief scorching crater (scales w/ Elemental Catalyst).
+- [x] **Fire + Time-Slow → THERMAL SHOCK**: Shatters for `+30%` crit & spreads slow.
+- [x] **Lightning + Fire → PLASMA OVERLOAD**: `+20%` crit & arcs 2+ superheated bolts to nearby foes.
+- [x] **EMP + Poison → NEUROTOXIN**: Spreads venom stacks across an 85px wave.
+- [x] **EMP + Time-Slow → STASIS LOCK**: Drops a time-dilation bubble (clears enemy bullets w/ Catalyst/EMP Overcharge).
+- [x] **Bullet + Acid → ARMOR SHRED**: `+25%` crit & splashes corrosive shrapnel onto nearby foes.
+- [x] **Lightning + Time-Slow → SUPERCONDUCTOR**: `+30%` crit & arcs 2+ shocks to nearby enemies.
+- [x] **Acid + Poison → PLAGUE MELT**: `+2` Venom stacks & spawns a poison cloud.
 
 ---
 
@@ -168,8 +176,9 @@ Reference: [crimson.banteg.xyz/mechanics/perks](https://crimson.banteg.xyz/mecha
 
 ---
 
-## 5. Escalating Campaign (10 Handcrafted Levels + Endless Overdrive)
+## 5. Escalating Campaign (30 Handcrafted Sectors + Endless Overdrive)
 
+### Act I — Boot Sector to Omega-Tron (Sectors 1–10)
 - [x] **Level 1 — Boot Sector**: Gentle intro (~18 slow Grunts in 2 staggered groups, 2 survivors/llamas, early weapon crate + medkit).
 - [x] **Level 2 — Neon Swarm**: Introduces fast `swarmer` packs and first `brain`; unlocks Laser / Fire / Poison weapons.
 - [x] **Level 3 — Heavy Metal**: Introduces armored `hulk` bruisers, explosive `electrode` mines, and `2` `brain`s; unlocks Acid / Lightning.
@@ -179,8 +188,32 @@ Reference: [crimson.banteg.xyz/mechanics/perks](https://crimson.banteg.xyz/mecha
 - [x] **Level 7 — Hive Surge**: Introduces flanking `stalker`s & spawner `nest` hives.
 - [x] **Level 8 — High Voltage**: Dense mixed-arms gauntlet testing elemental counters.
 - [x] **Level 9 — Redline**: Near-peak intensity pre-boss crescendo.
-- [x] **Level 10 — OMEGA-TRON (Final Boss)**: Multi-phase war machine with rotating bullet curtains, charge rushes, drone waves, and mid-fight supply drops.
-- [x] **Level 11+ — Endless Overdrive**: Procedurally scaled escalating arenas after victory.
+- [x] **Level 10 — OMEGA-TRON (Act I Boss)**: Multi-phase war machine with rotating bullet curtains, charge rushes, drone waves, and mid-fight supply drops.
+
+### Act II — Neon Citadel (Sectors 11–20)
+- [x] **Level 11 — Llama Stampede**: Cryo Vault debut with 7 Llamatron Beasties and Brain patrols.
+- [x] **Level 12 — Iron Foundry**: Quarks, Tanks, Hulks, and Electrode minefield.
+- [x] **Level 13 — Toxic Mire**: Acid Foundry debut with 4 Nests, Splitters, and Spitters.
+- [x] **Level 14 — Phantom Grid**: Stalkers, bouncing Enforcers, and Spheroid factories.
+- [x] **Level 15 — Overseer Mk.II (Boss)**: Overseer with armored Tank & Spheroid escort.
+- [x] **Level 16 — Brain Trust**: 6 Brains & 8 Progs in a Robotron rescue crisis.
+- [x] **Level 17 — Cryo Gauntlet**: Enforcers, Tanks, Quarks, and Hulks in tight quarters.
+- [x] **Level 18 — Brood Mother**: 5 Swarm Nests with Splitters, Swarmers, and Beasties.
+- [x] **Level 19 — Citadel Siege**: Omega Sanctum debut with all Robotron factories online.
+- [x] **Level 20 — Twin Overseers (Act II Boss)**: Dual Overseer boss fight with Enforcer & Stalker support.
+
+### Act III — Omega Singularity (Sectors 21–30)
+- [x] **Level 21 — Pastoral Chaos**: Mega-herd rescue (8 Beasties) under heavy fire.
+- [x] **Level 22 — Electrode Labyrinth**: 12 Electrode mines with Enforcers, Tanks, and ricochets.
+- [x] **Level 23 — Mutagen Storm**: 5 Nests, 12 Progs, 12 Splitters, and 4 Brains.
+- [x] **Level 24 — Armor Division**: 4 Quarks, 9 Hulks, and 7 Tanks — Acid & Lightning showcase.
+- [x] **Level 25 — OMEGA-TRON Mk.II (Boss)**: Rebuilt Omega-Tron with Quark & Enforcer guard.
+- [x] **Level 26 — Quantum Blitz**: Hyper-speed Stalkers, Progs, Spheroids, and Swarmers.
+- [x] **Level 27 — Plague Catacomb**: 6 Swarm Nests with Spitters, Splitters, Hulks, and Tanks.
+- [x] **Level 28 — Robotron 2084**: Total war — 6 survivors, 6 Beasties, every factory & Brain deployed.
+- [x] **Level 29 — Event Horizon**: Final pre-boss gauntlet across all heavy archetypes.
+- [x] **Level 30 — Omega Singularity (Final Boss)**: OMEGA-TRON & OVERSEER united with full escort.
+- [x] **Level 31+ — Endless Overdrive**: Procedurally scaled escalating arenas after Sector 30 victory.
 - [x] **Enemy Abduction & Rescue Chaos**: Grunts opportunistically grab and drag humans/llamas toward arena edges (abducting them unless freed); Brains lift and mutate them into fast red `prog`s after `2.8s`. Killing kidnappers frees captives (`FREED!`) with tether/progress-ring/`HELP!` visuals and alarm audio.
 
 ---
@@ -242,7 +275,7 @@ tests/
 
 ## 8. `BalanceBot` Verification Plan
 
-Inspired by `tower-warden`'s `BalanceBot.ts`, five profiles play the 10-level campaign across multiple seeds:
+Inspired by `tower-warden`'s `BalanceBot.ts`, five profiles play the 30-sector campaign across multiple seeds:
 
 - [x] **`casual`**: Slower reaction interval, sloppy aim jitter, random perks, no strategic weapon swapping or dashing.
 - [x] **`solid`**: Competent player, smart perk picks, rescues survivors, dashes from threats, upgrades weapons.
@@ -253,7 +286,7 @@ Inspired by `tower-warden`'s `BalanceBot.ts`, five profiles play the 10-level ca
 Hard gates enforced by `npm run balance` and `tests/balance.test.ts`:
 - [x] `0` invariant violations across all runs (including abduction carrier integrity).
 - [x] `casual` Level 1 clear rate `>= 90%`.
-- [x] `expert` Level 10 campaign clear rate `>= 70%`.
+- [x] `expert` 30-sector campaign clear rate `>= 70%`.
 - [x] Clear skill gradient (`expert` >= `solid` > `casual`).
 - [x] `expert` outperforms both `noPerks` and `pistolOnly`.
 - [x] All 8 damage types actively deal damage across the suite.
@@ -297,6 +330,6 @@ Rebalancing the **Robotron: 2084 × Llamatron: 2112 × Crimsonland** triad so al
   - **Brain Cruise Missiles**: shootable slow homing zigzag missiles (`+50` score on shoot-down).
   - **Accelerating Grunt March** + **Grunt Electrode Trampling** (neutralizes mines cleanly).
   - **Classic Robotron Rescue Ladder** (`1000 → 2000 → 3000 → 4000 → 5000` per consecutive rescue).
-- [ ] **Track H — Llamatron Beasties & Power-Ups Pack**: Sheep/Goat/Camel Beasties + Zombeasts + Herd Waves, Love Potion (Heart) rescue magnet, Buddy Droid companion (power-up + perk), Three-Way temporary weapon overlay, and Floyd Prism rainbow score jackpot.
+- [x] **Track H — Llamatron Beasties & Power-Ups Pack**: Sheep/Goat/Camel Beasties + Herd Waves, Love Potion (Heart) rescue magnet, Buddy Droid companion (power-up + perk), Three-Way temporary weapon overlay, and Floyd Prism rainbow score jackpot.
 - [ ] **Track I — Llamatron Surreal Enemies Pack**: Spike Hedgehog (8-spike death burst), Mandelbrot ("M-Set" shriek + counter-fire on hit), 16-Ton Weight (telegraphed sky-drop hazard), and Baiter (anti-stall pursuer).
 - [ ] **Track J — Llamatron Personality & Psychedelic Juice**: Playable Cyber-Llama toggle (`Soldier` / `Cyber-Llama`), psychedelic chroma-cycling border strobes, synthesized animal/shriek/thud SFX, and cheeky floating callouts (`BAA!`, `GROOVY!`, `FLOYD!`).

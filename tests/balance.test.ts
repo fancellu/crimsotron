@@ -18,5 +18,5 @@ describe('BalanceBot regression gates', () => {
     for (const dt of ALL_DAMAGE_TYPES) {
       expect(totalDamageByType[dt]).toBeGreaterThan(0);
     }
-  }, 30000);
+  }, 60000);
 });

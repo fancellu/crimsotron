@@ -290,13 +290,24 @@ export class CanvasScene {
           break;
         }
         case 'rescue': {
-          this.spawnBurst(ev.x, ev.y, 16, ev.kind === 'llama' ? '#ff2a6d' : '#4ade80', 130, 0.45, true);
+          const isBeastie = ev.kind !== 'human';
+          const label =
+            ev.kind === 'llama'
+              ? 'LLAMA!'
+              : ev.kind === 'sheep'
+                ? 'BAA!'
+                : ev.kind === 'goat'
+                  ? 'GOAT!'
+                  : ev.kind === 'camel'
+                    ? 'CAMEL!'
+                    : 'SAVED!';
+          this.spawnBurst(ev.x, ev.y, 16, isBeastie ? '#ff2a6d' : '#4ade80', 130, 0.45, true);
           this.pushText(
             ev.x,
             ev.y - 16,
             -40,
-            `${ev.kind === 'llama' ? 'LLAMA!' : 'SAVED!'} +${ev.points}`,
-            ev.kind === 'llama' ? '#ff79c6' : '#80ed99',
+            `${label} +${ev.points}`,
+            isBeastie ? '#ff79c6' : '#80ed99',
             1.05,
             1.15
           );
@@ -567,7 +578,17 @@ export class CanvasScene {
         const sp = this.sprites.powerups[pk.powerupId];
         const sz = 14;
         sCtx.drawImage(sp.canvas, px - sz / 2, py - sz / 2, sz, sz);
-        eCtx.fillStyle = pk.powerupId === 'medkit' ? '#4ade80' : pk.powerupId === 'emp_nuke' ? '#22f3ff' : '#ffe875';
+        const rainbow = ['#ff2a6d', '#ff6a1a', '#ffe875', '#4ade80', '#22f3ff', '#c084fc'];
+        eCtx.fillStyle =
+          pk.powerupId === 'medkit'
+            ? '#4ade80'
+            : pk.powerupId === 'emp_nuke' || pk.powerupId === 'three_way' || pk.powerupId === 'buddy_droid'
+              ? '#22f3ff'
+              : pk.powerupId === 'love_potion'
+                ? '#ff79c6'
+                : pk.powerupId === 'floyd_prism'
+                  ? rainbow[Math.floor(sim.time * 12) % rainbow.length]!
+                  : '#ffe875';
         eCtx.globalAlpha = 0.45;
         eCtx.beginPath();
         eCtx.arc(px, py, 7, 0, Math.PI * 2);
@@ -606,7 +627,16 @@ export class CanvasScene {
       const px = this.toScreenX(swx);
       const py = this.toScreenY(swy);
       const frame = Math.floor(s.animPhase) & 1;
-      const sp = s.kind === 'llama' ? this.sprites.llamaFrames[frame]! : this.sprites.humanFrames[frame]!;
+      const sp =
+        s.kind === 'llama'
+          ? this.sprites.llamaFrames[frame]!
+          : s.kind === 'sheep'
+            ? this.sprites.sheepFrames[frame]!
+            : s.kind === 'goat'
+              ? this.sprites.goatFrames[frame]!
+              : s.kind === 'camel'
+                ? this.sprites.camelFrames[frame]!
+                : this.sprites.humanFrames[frame]!;
       const dw = sp.w * 1.45;
       const dh = sp.h * 1.45;
       sCtx.fillStyle = 'rgba(0,0,0,0.38)';
@@ -614,9 +644,19 @@ export class CanvasScene {
       sCtx.ellipse(px, py + dh * 0.42, 6, 3, 0, 0, Math.PI * 2);
       sCtx.fill();
       sCtx.drawImage(sp.canvas, Math.round(px - dw / 2), Math.round(py - dh / 2), dw, dh);
-      if (s.kind === 'llama') {
+      if (s.kind !== 'human') {
         eCtx.fillStyle = '#ff2a6d';
         eCtx.fillRect(px - 2, py - dh * 0.3, 3, 2);
+      }
+      if (sim.player.lovePotionTimer > 0 && s.capturedByEnemyId === null) {
+        const hy = py - dh * 0.72 + Math.sin(sim.time * 12 + s.id) * 1.5;
+        sCtx.fillStyle = '#ff79c6';
+        sCtx.fillRect(px - 2, hy, 2, 2);
+        sCtx.fillRect(px + 1, hy, 2, 2);
+        sCtx.fillRect(px - 1, hy + 1, 3, 2);
+        sCtx.fillRect(px, hy + 3, 1, 1);
+        eCtx.fillStyle = '#ff2a6d';
+        eCtx.fillRect(px - 1, hy, 3, 3);
       }
       // Show unmistakable tether, progress ring, and HELP! callout when carried by an enemy
       if (s.capturedByEnemyId !== null) {
@@ -999,6 +1039,21 @@ export class CanvasScene {
     }
 
     this.addLight(pwx, pwy, 130, p.overdriveTimer > 0 ? '#ffe875' : '#22f3ff', 0.42);
+
+    // Track H: Llamatron Buddy Droid helper companion
+    if (p.buddyDroidTimer > 0 || (p.perks.buddy_droid ?? 0) > 0) {
+      const bdx = this.toScreenX(p.buddyDroidX);
+      const bdy = this.toScreenY(p.buddyDroidY) + Math.sin(sim.time * 8) * 1.5;
+      const bdFrame = Math.floor(sim.time * 8) & 1;
+      const bdSp = this.sprites.buddyDroidFrames[bdFrame]!;
+      sCtx.drawImage(bdSp.canvas, Math.round(bdx - bdSp.w * 0.75), Math.round(bdy - bdSp.h * 0.75), bdSp.w * 1.5, bdSp.h * 1.5);
+      eCtx.strokeStyle = '#22f3ff';
+      eCtx.lineWidth = 1.2;
+      eCtx.beginPath();
+      eCtx.arc(bdx, bdy, 7, 0, Math.PI * 2);
+      eCtx.stroke();
+      this.addLight(p.buddyDroidX, p.buddyDroidY, 65, '#22f3ff', 0.5);
+    }
 
     // 7. Projectiles (glowing core + crisp shape, interpolated for 120/144Hz monitors)
     for (const pr of sim.projectiles) {
