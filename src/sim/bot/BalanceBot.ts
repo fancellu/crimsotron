@@ -1,3 +1,4 @@
+import { canBeEmpStunned, canBePoisoned } from '../data/damageTypes';
 import { ENEMY_DEFS } from '../data/enemies';
 import { PERK_DEFS } from '../data/perks';
 import { WEAPON_DEFS } from '../data/weapons';
@@ -384,9 +385,11 @@ export class BalanceBot {
           ? 290
           : def.special === 'flame'
             ? 170
-            : def.projectileSpeed > 0
-              ? def.projectileSpeed * def.projectileLife * 0.85
-              : 550;
+            : def.special === 'mortar' || def.special === 'cluster_mortar'
+              ? 360
+              : def.projectileSpeed > 0
+                ? def.projectileSpeed * def.projectileLife * 0.85
+                : 550;
       const td = Math.hypot(target.x - p.x, target.y - p.y);
       if (td > effectiveRange) {
         fx += ((target.x - p.x) / Math.max(1, td)) * 2.8;
@@ -486,12 +489,18 @@ export class BalanceBot {
       let score = def.botScore;
       if (slot.reloadTimer > 0) score -= 28;
 
-      // Elemental synergy & counter bonuses
+      // Elemental synergy & counter bonuses (respect biological vs mechanical immunities)
+      if (def.damageType === 'poison' && !canBePoisoned(enemyTags)) score -= 42;
+      if (def.damageType === 'poison' && enemyTags.includes('bio')) score += 18;
+      if (def.damageType === 'emp' && !canBeEmpStunned(enemyTags)) score -= 38;
       if (def.damageType === 'acid' && enemyTags.includes('armored') && target.acidTimer <= 0) score += 28;
-      if (def.damageType === 'emp' && (enemyTags.includes('shielded') || enemyTags.includes('robot')) && target.empStunTimer <= 0) score += 26;
+      if (def.damageType === 'emp' && canBeEmpStunned(enemyTags) && target.empStunTimer <= 0) score += 26;
       if (def.damageType === 'laser' && (enemyTags.includes('shielded') || target.empStunTimer > 0)) score += 32;
       if (def.damageType === 'lightning' && target.acidTimer > 0) score += 30;
       if (def.damageType === 'fire' && (enemyTags.includes('bio') || target.poisonStacks > 0)) score += 26;
+      if (def.damageType === 'explosion' && (enemyTags.includes('armored') || target.acidTimer > 0 || target.burnTimer > 0) && d >= 140) score += 12;
+      if ((def.special === 'mortar' || def.special === 'cluster_mortar') && d < 140) score -= 32;
+      if (def.special === 'grenade' && d < 110) score -= 24;
       if (def.damageType === 'bullet' && target.slowTimer > 0) score += 20;
       if (def.special === 'flame' && d > 210) score -= 45;
       if (def.id === 'scattergun' && d > 260) score -= 25;

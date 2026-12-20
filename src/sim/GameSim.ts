@@ -1,4 +1,4 @@
-import { DAMAGE_TYPE_DEFS, SYNERGY_DEFS, getTypeTagMultiplier } from './data/damageTypes';
+import { DAMAGE_TYPE_DEFS, SYNERGY_DEFS, canBeEmpStunned, canBePoisoned, getTypeTagMultiplier } from './data/damageTypes';
 import { ENEMY_DEFS } from './data/enemies';
 import { getLevelDef, type LevelDef } from './data/levels';
 import { PERK_DEFS, getPerkChoiceCount, rollPerkChoices } from './data/perks';
@@ -1132,17 +1132,21 @@ export class GameSim {
 
     // Fire active weapon (or keep firing during reload with Regression Bullets / Ammunition Within)
     if (input.fire && active.fireCooldown <= 0) {
+      const aimWorldDist =
+        input.aimWorldX !== undefined && input.aimWorldY !== undefined
+          ? Math.hypot(input.aimWorldX - p.x, input.aimWorldY - p.y)
+          : undefined;
       if (active.reloadTimer <= 0) {
-        this.fireWeapon(active, false);
+        this.fireWeapon(active, false, aimWorldDist);
       } else if (this.perkLevel('regression_bullets') > 0 && p.xp > 0) {
         const def = WEAPON_DEFS[active.weaponId];
         const xpCost =
           def.special === 'flame' ? 10 : Math.max(8, Math.round(active.reloadDuration * 80));
         p.xp = Math.max(0, p.xp - Math.min(p.xp, xpCost));
-        this.fireWeapon(active, true);
+        this.fireWeapon(active, true, aimWorldDist);
       } else if (this.perkLevel('ammunition_within') > 0 && p.hp > 0) {
         const def = WEAPON_DEFS[active.weaponId];
-        this.fireWeapon(active, true);
+        this.fireWeapon(active, true, aimWorldDist);
         if (p.shield <= 0 && p.deathClockTimer <= 0) {
           const dodgeChance =
             this.perkLevel('ninja') > 0 ? 1 / 3 : this.perkLevel('dodger') > 0 ? 1 / 5 : 0;
@@ -1289,7 +1293,7 @@ export class GameSim {
     );
   }
 
-  private fireWeapon(slot: WeaponSlotState, skipAmmo = false): void {
+  private fireWeapon(slot: WeaponSlotState, skipAmmo = false, aimWorldDist?: number): void {
     const p = this.player;
     const def = WEAPON_DEFS[slot.weaponId];
     const effectiveType: DamageType = p.fireBulletsTimer > 0 ? 'fire' : def.damageType;
@@ -1374,8 +1378,81 @@ export class GameSim {
 
       for (let i = 0; i < def.pellets; i++) {
         const angle = p.aimAngle + this.rng.range(-effectiveSpread, effectiveSpread);
-        const speed = def.projectileSpeed * projSpeedMult * this.rng.range(0.94, 1.06);
+        const isMortar = def.special === 'mortar' || def.special === 'cluster_mortar';
+        const isGrenade = def.special === 'grenade';
+        const isConcuss = def.special === 'concussion';
+        let speed = def.projectileSpeed * projSpeedMult * this.rng.range(0.94, 1.06);
+        let life = def.projectileLife;
+        if (isMortar) {
+          let targetDist: number;
+          if (aimWorldDist !== undefined) {
+            targetDist = clamp(aimWorldDist, 120, 440);
+          } else {
+            // Aim-cone auto-ranging for Gamepad, Touch & BalanceBot
+            let bestDist = Infinity;
+            for (let k = 0; k < this.enemies.length; k++) {
+              const e = this.enemies[k]!;
+              if (e.hp <= 0 || e.type === 'electrode') continue;
+              const dx = e.x - p.x;
+              const dy = e.y - p.y;
+              const d = Math.hypot(dx, dy);
+              if (d < 110 || d > 440) continue;
+              let diff = Math.atan2(dy, dx) - p.aimAngle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              if (Math.abs(diff) <= 0.38 && d < bestDist) {
+                bestDist = d;
+              }
+            }
+            targetDist = Number.isFinite(bestDist)
+              ? clamp(bestDist, 120, 440)
+              : def.projectileSpeed * def.projectileLife;
+          }
+          life = clamp(targetDist / (def.projectileSpeed * projSpeedMult), 0.42, 1.2);
+          speed = targetDist / life;
+        }
         const isChronoBubbleShot = def.special === 'chrono_bubble' && slot.shotCounter % 4 === 0 && i === 0;
+        const projBounces = isGrenade
+          ? (def.id === 'grenade_launcher' ? 1 : 2) + extraBounce
+          : extraBounce;
+        const projDrag = isGrenade ? (def.id === 'grenade_launcher' ? 0.9 : 1.6) : undefined;
+        const projExplode =
+          def.special === 'napalm'
+            ? 88 + this.perkLevel('pyromaniac') * 18
+            : def.special === 'rocket'
+              ? def.id === 'rocket_launcher'
+                ? 96
+                : 46
+              : def.special === 'seeker'
+                ? 52
+                : def.special === 'emp_orb'
+                  ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.3)
+                  : def.special === 'mortar'
+                    ? 132
+                    : def.special === 'cluster_mortar'
+                      ? 112
+                      : isGrenade
+                        ? def.id === 'frag_grenade'
+                          ? 92
+                          : def.id === 'grenade_launcher'
+                            ? 104
+                            : def.id === 'incendiary_grenade'
+                              ? 96 + this.perkLevel('pyromaniac') * 16
+                              : def.id === 'acid_grenade'
+                                ? 98
+                                : 118 * (1 + this.perkLevel('emp_overcharge') * 0.3)
+                        : isConcuss
+                          ? 138
+                          : undefined;
+        const projHazard: HazardZone['kind'] | undefined =
+          def.special === 'acid_puddle' || def.id === 'acid_grenade'
+            ? 'acid'
+            : def.special === 'napalm' || def.id === 'incendiary_grenade'
+              ? 'fire'
+              : isChronoBubbleShot
+                ? 'timeslow'
+                : undefined;
+        const projEmpPulse = def.special === 'emp_orb' || def.id === 'emp_grenade';
 
         this.spawnProjectile({
           owner: 'player',
@@ -1387,35 +1464,17 @@ export class GameSim {
           vy: Math.sin(angle) * speed,
           radius: def.size,
           damage: baseDamage,
-          life: def.projectileLife,
-          maxLife: def.projectileLife,
+          life,
+          maxLife: life,
           pierce: def.pierce + (def.damageType === 'bullet' || def.damageType === 'laser' ? extraPierce : 0),
-          bounces: extraBounce,
+          bounces: projBounces,
           knockback: def.knockback,
           hitIds: [],
           color: p.fireBulletsTimer > 0 ? '#ff6a1a' : def.color,
           size: def.size,
-          explodeRadius:
-            def.special === 'napalm'
-              ? 88 + this.perkLevel('pyromaniac') * 18
-              : def.special === 'rocket'
-                ? def.id === 'rocket_launcher'
-                  ? 96
-                  : 46
-                : def.special === 'seeker'
-                  ? 52
-                  : def.special === 'emp_orb'
-                    ? 96 * (1 + this.perkLevel('emp_overcharge') * 0.3)
-                    : undefined,
-          leaveHazard:
-            def.special === 'acid_puddle'
-              ? 'acid'
-              : def.special === 'napalm'
-                ? 'fire'
-                : isChronoBubbleShot
-                  ? 'timeslow'
-                  : undefined,
-          empPulse: def.special === 'emp_orb',
+          explodeRadius: projExplode,
+          leaveHazard: projHazard,
+          empPulse: projEmpPulse,
           isStormOrb: def.special === 'storm_orb',
           stormZapTimer: def.special === 'storm_orb' ? 0.14 : undefined,
           isShrink: def.special === 'shrink',
@@ -1429,13 +1488,17 @@ export class GameSim {
               : undefined,
           isBlade: def.special === 'blade',
           isPlasmaCannon: def.special === 'plasma_cannon',
+          isLobbed: isMortar || undefined,
+          drag: projDrag,
+          clusterCount: def.special === 'cluster_mortar' ? 5 : undefined,
+          isConcussion: isConcuss || undefined,
         });
 
         // Llamatron Three-Way temporary powerup overlay (adds 2 flanking bolts per shot)
         if (p.threeWayTimer > 0 && i === 0) {
           for (const side of [-1, 1] as const) {
             const sideA = p.aimAngle + side * 0.22;
-            const sideSpd = def.projectileSpeed * projSpeedMult;
+            const sideSpd = isMortar ? speed : def.projectileSpeed * projSpeedMult;
             this.spawnProjectile({
               owner: 'player',
               weaponId: def.id,
@@ -1446,10 +1509,10 @@ export class GameSim {
               vy: Math.sin(sideA) * sideSpd,
               radius: def.size,
               damage: baseDamage * 0.78,
-              life: def.projectileLife,
-              maxLife: def.projectileLife,
+              life,
+              maxLife: life,
               pierce: def.pierce + (def.damageType === 'bullet' || def.damageType === 'laser' ? extraPierce : 0),
-              bounces: extraBounce,
+              bounces: projBounces,
               knockback: def.knockback * 0.85,
               hitIds: [],
               color: p.fireBulletsTimer > 0 ? '#ff6a1a' : '#22f3ff',
@@ -1461,7 +1524,9 @@ export class GameSim {
                     ? 46
                     : def.special === 'seeker'
                       ? 48
-                      : undefined,
+                      : projExplode
+                        ? Math.round(projExplode * 0.82)
+                        : undefined,
               isShrink: def.special === 'shrink',
               homing: def.special === 'seeker',
               accel: def.special === 'rocket' ? 520 : undefined,
@@ -1470,6 +1535,11 @@ export class GameSim {
                   ? 52 * (1 + this.perkLevel('emp_overcharge') * 0.3)
                   : undefined,
               isBlade: def.special === 'blade',
+              leaveHazard: projHazard === 'timeslow' ? undefined : projHazard,
+              empPulse: projEmpPulse,
+              isLobbed: isMortar || undefined,
+              drag: projDrag,
+              isConcussion: isConcuss || undefined,
             });
           }
         }
@@ -1785,6 +1855,10 @@ export class GameSim {
       pr.isBlade = spec.isBlade;
       pr.isPlasmaCannon = spec.isPlasmaCannon;
       pr.isCruiseMissile = spec.isCruiseMissile;
+      pr.isLobbed = spec.isLobbed;
+      pr.drag = spec.drag;
+      pr.clusterCount = spec.clusterCount;
+      pr.isConcussion = spec.isConcussion;
       pr.dead = false;
     } else {
       const hitIdsCopy: number[] = [];
@@ -1826,6 +1900,10 @@ export class GameSim {
         isBlade: spec.isBlade,
         isPlasmaCannon: spec.isPlasmaCannon,
         isCruiseMissile: spec.isCruiseMissile,
+        isLobbed: spec.isLobbed,
+        drag: spec.drag,
+        clusterCount: spec.clusterCount,
+        isConcussion: spec.isConcussion,
         dead: false,
       };
     }
@@ -2749,6 +2827,13 @@ export class GameSim {
         pr.vy *= ratio;
       }
 
+      // Exponential velocity damping for bouncing/rolling grenades
+      if (pr.drag && pr.drag > 0) {
+        const damp = Math.exp(-pr.drag * dt);
+        pr.vx *= damp;
+        pr.vy *= damp;
+      }
+
       pr.life -= dt;
       pr.x += pr.vx * dt * moveScale;
       pr.y += pr.vy * dt * moveScale;
@@ -2793,6 +2878,8 @@ export class GameSim {
           this.triggerPlasmaCannonBurst(pr);
         } else if (pr.isStormOrb && pr.owner === 'player') {
           this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.3), pr.damage * 1.6);
+        } else if (pr.empPulse && pr.owner === 'player') {
+          this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 118, pr.damage);
         } else if (pr.explodeRadius && pr.owner === 'player') {
           this.triggerProjectileExplosion(pr);
         } else if (pr.leaveHazard === 'timeslow' && pr.owner === 'player') {
@@ -2809,6 +2896,9 @@ export class GameSim {
         }
         continue;
       }
+
+      // Lobbed mortar shells fly OVER ground enemies and Cruise Missiles until detonation
+      if (pr.isLobbed) continue;
 
       // Player projectiles can shoot down Brain Cruise Missiles for +50 score
       let shotMissile = false;
@@ -2882,8 +2972,8 @@ export class GameSim {
             break;
           }
 
-          // Poison Bullets: 1-in-6 chance on hit to inflict stacking venom DoT
-          if (e.hp > 0 && this.perkLevel('poison_bullets') > 0 && this.rng.chance(1 / 6)) {
+          // Poison Bullets: 1-in-6 chance on hit to inflict stacking venom DoT (bio only)
+          if (e.hp > 0 && canBePoisoned(e.tags) && this.perkLevel('poison_bullets') > 0 && this.rng.chance(1 / 6)) {
             e.poisonTimer = Math.max(e.poisonTimer, 4.5);
             e.poisonStacks = Math.min(5, e.poisonStacks + 1);
           }
@@ -2995,7 +3085,9 @@ export class GameSim {
       const other = nearby[i]!;
       if (other.hp <= 0) continue;
       if (distSq(x, y, other.x, other.y) <= r2 + other.radius * other.radius) {
-        other.empStunTimer = Math.max(other.empStunTimer, 0.7);
+        if (canBeEmpStunned(other.tags)) {
+          other.empStunTimer = Math.max(other.empStunTimer, 0.7);
+        }
         this.damageEnemy(other, splashDmg, 'emp', 0, 0, true);
       }
     }
@@ -3030,8 +3122,10 @@ export class GameSim {
       if (i >= this.enemies.length) continue;
       const e = this.enemies[i]!;
       if (distSq(x, y, e.x, e.y) <= r2 + e.radius * e.radius) {
-        const stun = (e.tags.includes('boss') ? 0.9 : 1.9) * stunBonus;
-        e.empStunTimer = Math.max(e.empStunTimer, stun);
+        if (canBeEmpStunned(e.tags)) {
+          const stun = (e.tags.includes('boss') ? 0.9 : 1.9) * stunBonus;
+          e.empStunTimer = Math.max(e.empStunTimer, stun);
+        }
         const dx = e.x - x;
         const dy = e.y - y;
         const d = Math.hypot(dx, dy) || 1;
@@ -3042,17 +3136,50 @@ export class GameSim {
 
   private triggerProjectileExplosion(pr: ProjectileState): void {
     const r = pr.explodeRadius ?? 80;
-    this.spawnShockwave(pr.x, pr.y, r, 0.028, pr.color, pr.damageType === 'emp');
+    this.spawnShockwave(pr.x, pr.y, r, pr.isConcussion ? 0.055 : 0.032, pr.color, pr.damageType === 'emp');
     this.emit({ type: 'explosion', x: pr.x, y: pr.y, radius: r, damageType: pr.damageType });
+    const kbPower = pr.isConcussion ? 340 : pr.damageType === 'explosion' ? 220 : 150;
+    const victims = [...this.queryEnemiesInCircle(pr.x, pr.y, r + 52, [])];
     const r2 = r * r;
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      if (i >= this.enemies.length) continue;
-      const e = this.enemies[i]!;
+    for (let i = 0; i < victims.length; i++) {
+      const e = victims[i]!;
+      if (e.hp <= 0) continue;
       if (distSq(pr.x, pr.y, e.x, e.y) <= r2 + e.radius * e.radius) {
         const dx = e.x - pr.x;
         const dy = e.y - pr.y;
         const d = Math.hypot(dx, dy) || 1;
-        this.damageEnemy(e, pr.damage, pr.damageType, (dx / d) * 150, (dy / d) * 150);
+        if (pr.isConcussion) {
+          e.slowTimer = Math.max(e.slowTimer, 0.65);
+        }
+        this.damageEnemy(e, pr.damage, pr.damageType, (dx / d) * kbPower, (dy / d) * kbPower);
+      }
+    }
+    if (pr.clusterCount && pr.clusterCount > 0) {
+      const n = pr.clusterCount;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + this.rng.range(-0.22, 0.22);
+        const spd = this.rng.range(160, 250);
+        this.spawnProjectile({
+          owner: 'player',
+          weaponId: pr.weaponId,
+          damageType: pr.damageType,
+          x: pr.x,
+          y: pr.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          radius: 5,
+          damage: pr.damage * 0.42,
+          life: 0.42,
+          maxLife: 0.42,
+          pierce: 0,
+          bounces: 0,
+          knockback: 180,
+          hitIds: [],
+          color: '#ff922b',
+          size: 5,
+          explodeRadius: 68,
+          isLobbed: true,
+        });
       }
     }
     if (pr.leaveHazard === 'fire') {
@@ -3167,8 +3294,25 @@ export class GameSim {
           e.synergyCooldown = 1.8;
           this.triggerSynergy(e, 'superconductor', 18 * catalystMult);
         } else if (
-          (damageType === 'acid' && e.poisonTimer > 0) ||
-          (damageType === 'poison' && e.acidTimer > 0)
+          (damageType === 'explosion' && e.acidTimer > 0) ||
+          (damageType === 'acid' && e.lastDamageType === 'explosion')
+        ) {
+          dmg *= 1.35 * (1 + catalyst * 0.2);
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'shrapnel_burst', 28 * catalystMult);
+        } else if (
+          (damageType === 'explosion' && e.burnTimer > 0) ||
+          (damageType === 'fire' && e.lastDamageType === 'explosion')
+        ) {
+          dmg *= 1.3 * (1 + catalyst * 0.2);
+          isCrit = true;
+          e.synergyCooldown = 1.8;
+          this.triggerSynergy(e, 'fuel_air_blast', 36 * catalystMult);
+        } else if (
+          canBePoisoned(e.tags) &&
+          ((damageType === 'acid' && e.poisonTimer > 0) ||
+            (damageType === 'poison' && e.acidTimer > 0))
         ) {
           dmg *= 1.2 * (1 + catalyst * 0.25);
           isCrit = true;
@@ -3194,13 +3338,17 @@ export class GameSim {
           break;
         }
         case 'poison': {
-          e.poisonTimer = Math.max(e.poisonTimer, 4.5);
-          e.poisonStacks = Math.min(5, e.poisonStacks + 1);
+          if (canBePoisoned(e.tags)) {
+            e.poisonTimer = Math.max(e.poisonTimer, 4.5);
+            e.poisonStacks = Math.min(5, e.poisonStacks + 1);
+          }
           break;
         }
         case 'emp': {
-          const stun = (e.tags.includes('boss') ? 0.85 : 1.75) * (1 + this.perkLevel('emp_overcharge') * 0.3);
-          e.empStunTimer = Math.max(e.empStunTimer, stun);
+          if (canBeEmpStunned(e.tags)) {
+            const stun = (e.tags.includes('boss') ? 0.85 : 1.75) * (1 + this.perkLevel('emp_overcharge') * 0.3);
+            e.empStunTimer = Math.max(e.empStunTimer, stun);
+          }
           break;
         }
         case 'timeslow': {
@@ -3243,6 +3391,9 @@ export class GameSim {
         e.dotEmitTimer = 0.25;
       }
     } else {
+      const resisted =
+        (damageType === 'poison' && !canBePoisoned(e.tags)) ||
+        (damageType === 'emp' && !canBeEmpStunned(e.tags));
       this.emit({
         type: 'hit',
         x: e.x,
@@ -3251,6 +3402,7 @@ export class GameSim {
         damageType,
         isCrit,
         targetType: e.type,
+        resisted: resisted || undefined,
       });
     }
 
@@ -3296,12 +3448,15 @@ export class GameSim {
     this.player.score +=
       synergy === 'toxic_blast' || synergy === 'thermite_melt'
         ? 120
-        : synergy === 'plasma_overload' ||
-            synergy === 'neurotoxin' ||
-            synergy === 'stasis_lock' ||
-            synergy === 'plague_melt'
-          ? 90
-          : 60;
+        : synergy === 'fuel_air_blast'
+          ? 110
+          : synergy === 'plasma_overload' ||
+              synergy === 'neurotoxin' ||
+              synergy === 'stasis_lock' ||
+              synergy === 'plague_melt' ||
+              synergy === 'shrapnel_burst'
+            ? 90
+            : 60;
     this.emit({ type: 'combo', x: e.x, y: e.y, synergy, label: def.label, color: def.color });
 
     switch (synergy) {
@@ -3380,8 +3535,10 @@ export class GameSim {
           const other = nearby[i]!;
           if (other.hp <= 0) continue;
           if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-            other.poisonTimer = Math.max(other.poisonTimer, 3.5);
-            other.poisonStacks = Math.min(5, other.poisonStacks + 1 + catalyst);
+            if (canBePoisoned(other.tags)) {
+              other.poisonTimer = Math.max(other.poisonTimer, 3.5);
+              other.poisonStacks = Math.min(5, other.poisonStacks + 1 + catalyst);
+            }
             this.damageEnemy(other, aoeDmg, 'poison', 0, 0, true);
           }
         }
@@ -3434,6 +3591,47 @@ export class GameSim {
         const radius = 56 * catalystScale;
         this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
         this.spawnHazard('poison', e.x, e.y, radius, 2.5, 22 * catalystScale, 'player');
+        break;
+      }
+      case 'shrapnel_burst': {
+        const radius = 75 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.032, def.color, false);
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + this.rng.range(-0.15, 0.15);
+          this.spawnProjectile({
+            owner: 'player',
+            damageType: 'bullet',
+            x: e.x,
+            y: e.y,
+            vx: Math.cos(a) * 520,
+            vy: Math.sin(a) * 520,
+            radius: 3.5,
+            damage: aoeDmg,
+            life: 0.45,
+            maxLife: 0.45,
+            pierce: 1,
+            bounces: 0,
+            knockback: 80,
+            hitIds: [e.id],
+            color: '#d9f99d',
+            size: 3.5,
+          });
+        }
+        break;
+      }
+      case 'fuel_air_blast': {
+        const radius = 115 * catalystScale;
+        this.spawnShockwave(e.x, e.y, radius, 0.048, def.color, false);
+        this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'explosion' });
+        const r2 = radius * radius;
+        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
+        for (let i = 0; i < nearby.length; i++) {
+          const other = nearby[i]!;
+          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+          }
+        }
+        this.spawnHazard('fire', e.x, e.y, 64 * catalystScale, 2.8, 22, 'player');
         break;
       }
       default:
@@ -3828,8 +4026,8 @@ export class GameSim {
           );
           if (e.hp <= 0) continue;
         }
-        // Veins of Poison: unshielded melee attackers get poisoned (boosted by Toxic Avenger)
-        if (p.shield <= 0 && this.perkLevel('veins_of_poison') > 0 && e.hp > 0) {
+        // Veins of Poison: unshielded melee attackers get poisoned (bio only; boosted by Toxic Avenger)
+        if (p.shield <= 0 && this.perkLevel('veins_of_poison') > 0 && e.hp > 0 && canBePoisoned(e.tags)) {
           e.poisonTimer = Math.max(e.poisonTimer, 5.5);
           const stacks = this.perkLevel('toxic_avenger') > 0 ? 4 : 2;
           e.poisonStacks = Math.min(5, e.poisonStacks + stacks);

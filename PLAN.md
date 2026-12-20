@@ -10,7 +10,7 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 
 - [x] **Instant Retro-Arcade Joy**: Crisp pixel sprites at low internal resolution (`~480×270`), persistent scorch/ichor decals on the arena floor, glowing GLSL phosphor bloom, shockwave distortion, hitstop, screen shake, and synthesized sound effects.
 - [x] **Gentle Onboarding → Relentless Escalation**: Level 1 (*Boot Sector*) is short, clean, and welcoming so players immediately feel awesome with diagonal kiting, weapon drops, llama rescues, and their first perk. By Level 10 (*OMEGA-TRON*), the arena erupts with armored Hulks, shielded Enforcers, survivor-hunting Brains, Spawner Nests, and multi-phase bosses.
-- [x] **Elemental Mastery & Synergy**: Eight distinct damage types interact with enemy resistances/tags and combine into twelve juicy elemental synergy reactions.
+- [x] **Elemental Mastery & Synergy**: Nine distinct damage types interact with enemy resistances/tags and combine into fourteen juicy elemental synergy reactions.
 - [x] **Pure Deterministic Simulation**: All gameplay lives under `src/sim/` with **zero DOM, Canvas, WebGL, or Audio imports**, stepping at a fixed `60 Hz` tick with a seeded PRNG (`mulberry32`).
 - [x] **Bot-First Balance Verification**: Modeled after `tower-warden`'s `BalanceBot`, five scripted skill/ablation profiles (`casual`, `solid`, `expert`, `noPerks`, `pistolOnly`) play the full campaign headlessly to catch bugs, invariants, softlocks, and balance regressions automatically.
 - [x] **Universal Dialog Accessibility Invariant**: *Every dialog/overlay (`#title-screen`, `#perk-screen`, `#pause-screen`, `#end-screen`) MUST be 100% navigable and actionable from both Keyboard and Controller (Gamepad) without touching a mouse.* Enforced by `MenuNavigator` (`src/ui/MenuNavigator.ts`) and tested by `tests/dialogs.test.ts`.
@@ -26,12 +26,13 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 | **Fire** | `#ff6a1a` | Applies **Burning** DoT; creates flame pools | `bio` (`1.35×`) |
 | **Laser** | `#ff2a6d` | High-speed piercing energy bolts & rail beams | `shielded` (`1.35×`) |
 | **Acid** | `#7dff3b` | Applies **Corroded** (`+35%` incoming dmg) + acid puddles | `armored` (`1.5×`) |
-| **EMP** | `#22f3ff` | **Stuns** robots, clears enemy bullets, GLSL shockwave | `robot` & `shielded` (`1.6×`) |
+| **EMP** | `#22f3ff` | **Stuns** robots/shields, clears enemy bullets, GLSL shockwave; `0.2×` & no stun vs pure `bio` | `robot` (`1.55×`), `shielded` (`1.65×`) |
 | **Time-Slow** | `#b46cff` | **Chrono-Slow** (`-55%` speed) + time-dilation bubbles | Fast flankers & projectiles |
-| **Poison** | `#42e66a` | Stacks up to `5×` **Venom** DoT; toxic cloud on death | Crowds / high-HP `bio` |
+| **Poison** | `#42e66a` | Stacks up to `5×` **Venom** DoT; toxic cloud on death; `0.2×` & immune on `robot` | Crowds / high-HP `bio` (`1.35×`) |
 | **Lightning** | `#69c8ff` | Instant chain arcs jumping across nearby targets | Clusters / swarms |
+| **Explosion** | `#ff922b` | Heavy blast radius, knockback, scorch craters, lobbed mortar arcs & bouncing grenades | `armored` (`1.4×`), `bio` (`1.2×`) |
 
-### Elemental Synergy Combos (12 Reactions)
+### Elemental Synergy Combos (14 Reactions)
 - [x] **Fire + Poison → TOXIC BLAST**: Explosive ignition burst dealing AoE damage around the target.
 - [x] **Acid + Lightning → ELECTROLYSIS**: `+50%` arc damage and `+1` extra lightning chain jump.
 - [x] **EMP + Laser → SHATTER BEAM**: `+50%` critical laser burst through stunned/shielded electronics.
@@ -43,6 +44,8 @@ Built with **TypeScript 7.1.2**, **Vite 8.4.4**, **WebGL2 GLSL ES 3.00**, and **
 - [x] **EMP + Time-Slow → STASIS LOCK**: Drops a time-dilation bubble (clears enemy bullets w/ Catalyst/EMP Overcharge).
 - [x] **Bullet + Acid → ARMOR SHRED**: `+25%` crit & splashes corrosive shrapnel onto nearby foes.
 - [x] **Lightning + Time-Slow → SUPERCONDUCTOR**: `+30%` crit & arcs 2+ shocks to nearby enemies.
+- [x] **Explosion + Acid → SHRAPNEL BURST**: `+35%` crit & sprays 6 piercing shrapnel shards.
+- [x] **Explosion + Fire → FUEL-AIR BLAST**: `+30%` crit thermobaric blast (115px) & flame pool.
 - [x] **Acid + Poison → PLAGUE MELT**: `+2` Venom stacks & spawns a poison cloud.
 
 ---

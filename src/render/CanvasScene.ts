@@ -1,4 +1,5 @@
 import { WEAPON_DEFS } from '../sim/data/weapons';
+import { ENEMY_DEFS } from '../sim/data/enemies';
 import { DAMAGE_TYPE_DEFS } from '../sim/data/damageTypes';
 import { ARENA_MARGIN, type GameSim } from '../sim/GameSim';
 import { WORLD_H, WORLD_W, type DamageType, type InputDevice, type PlayerAvatar, type SimEvent } from '../sim/types';
@@ -248,8 +249,31 @@ export class CanvasScene {
           break;
         }
         case 'hit': {
+          if (ev.resisted) {
+            this.spawnBurst(ev.x, ev.y, 2, '#94a3b8', 75, 0.18, false);
+            if (Math.random() < 0.45) {
+              this.pushText(
+                ev.x + (Math.random() - 0.5) * 14,
+                ev.y - 10,
+                -36,
+                ev.damageType === 'poison' ? 'IMMUNE' : 'RESIST',
+                '#94a3b8',
+                0.48,
+                0.8
+              );
+            }
+            break;
+          }
           const col = DAMAGE_TYPE_DEFS[ev.damageType].color;
           this.spawnBurst(ev.x, ev.y, ev.isDot ? 1 : 3, col, ev.isDot ? 65 : 110, ev.isDot ? 0.16 : 0.2, ev.isCrit);
+          if (!ev.isDot) {
+            const tags = ENEMY_DEFS[ev.targetType].tags;
+            if (tags.includes('bio')) {
+              this.spawnBurst(ev.x, ev.y, 2, '#4ade80', 80, 0.18, false);
+            } else if (tags.includes('robot')) {
+              this.spawnBurst(ev.x, ev.y, 2, '#e2e8f0', 115, 0.14, true);
+            }
+          }
           if (ev.isCrit || ev.amount >= 30) {
             this.pushText(
               ev.x + (Math.random() - 0.5) * 14,
@@ -801,6 +825,9 @@ export class CanvasScene {
         eCtx.stroke();
       }
 
+      const isRobot = e.tags.includes('robot');
+      const isBio = e.tags.includes('bio');
+
       // Ground shadow (replaced by bright yellow tactical halo with Monster Vision)
       if ((sim.player.perks.monster_vision ?? 0) > 0) {
         const mvR = e.radius * scale + 4;
@@ -816,7 +843,14 @@ export class CanvasScene {
         eCtx.beginPath();
         eCtx.arc(px, py, mvR, 0, Math.PI * 2);
         eCtx.stroke();
+      } else if (isRobot) {
+        // Crisp angular shadow bar for mechanical enemies
+        const sw = Math.max(8, Math.round(e.radius * scale * 1.65));
+        const sh = Math.max(3, Math.round(e.radius * scale * 0.42));
+        sCtx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+        sCtx.fillRect(Math.round(px - sw / 2), Math.round(py + e.radius * scale * 0.56), sw, sh);
       } else {
+        // Soft organic elliptical shadow for bio enemies
         sCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
         sCtx.beginPath();
         sCtx.ellipse(px, py + e.radius * scale * 0.72, e.radius * scale * 0.85, e.radius * scale * 0.35, 0, 0, Math.PI * 2);
@@ -847,7 +881,25 @@ export class CanvasScene {
         this.addLight(e.x, e.y, 95, vCol, 0.55);
       }
 
-      sCtx.drawImage(sprite.canvas, Math.round(px - dw / 2), Math.round(py - dh / 2), dw, dh);
+      if (isBio && !isBoss) {
+        // Subtle organic breathing squash-and-stretch
+        const breath = Math.sin(sim.time * 6.5 + e.id * 1.3) * 0.065;
+        const bw = Math.round(dw * (1 + breath));
+        const bh = Math.round(dh * (1 - breath));
+        sCtx.drawImage(sprite.canvas, Math.round(px - bw / 2), Math.round(py - bh / 2), bw, bh);
+      } else {
+        sCtx.drawImage(sprite.canvas, Math.round(px - dw / 2), Math.round(py - dh / 2), dw, dh);
+        // Periodic cyber-LED blink pip on mechanical chassis
+        if (isRobot && Math.floor(sim.time * 4 + e.id) % 5 === 0) {
+          const ledCol = e.tags.includes('shielded') ? '#22f3ff' : '#ffe875';
+          const lx = Math.round(px + dw * 0.28);
+          const ly = Math.round(py - dh * 0.34);
+          sCtx.fillStyle = ledCol;
+          sCtx.fillRect(lx, ly, 2, 2);
+          eCtx.fillStyle = ledCol;
+          eCtx.fillRect(lx, ly, 2, 2);
+        }
+      }
 
       // Shield shimmer ring
       if (e.tags.includes('shielded')) {
@@ -928,7 +980,7 @@ export class CanvasScene {
         sCtx.fillRect(px - bw / 2, py - dh / 2 - 5, Math.max(1, Math.round(bw * (e.hp / e.maxHp))), 2);
       }
 
-      // Doctor perk: crisp HP bar right below the enemy under your aim ray
+      // Doctor perk: crisp HP bar + BOT/BIO/ARM/SHD micro-tag right below the aimed enemy
       if ((sim.player.perks.doctor ?? 0) > 0 && sim.player.doctorTargetId === e.id) {
         const bw = Math.max(18, Math.round(e.radius * scale * 2.0));
         const by = Math.round(py + dh / 2 + 4);
@@ -936,6 +988,15 @@ export class CanvasScene {
         sCtx.fillRect(px - bw / 2 - 1, by - 1, bw + 2, 4);
         sCtx.fillStyle = '#52b788';
         sCtx.fillRect(px - bw / 2, by, Math.max(1, Math.round(bw * Math.max(0, e.hp / Math.max(1, e.maxHp)))), 2);
+        let tagLabel = isRobot ? 'BOT' : isBio ? 'BIO' : 'TGT';
+        if (e.tags.includes('armored')) tagLabel += '·ARM';
+        if (e.tags.includes('shielded')) tagLabel += '·SHD';
+        sCtx.font = 'bold 5px monospace';
+        sCtx.textAlign = 'center';
+        sCtx.fillStyle = '#07080f';
+        sCtx.fillText(tagLabel, px + 1, by + 9);
+        sCtx.fillStyle = isRobot ? '#38bdf8' : '#4ade80';
+        sCtx.fillText(tagLabel, px, by + 8);
       }
 
       if (isBoss) {
@@ -1227,6 +1288,67 @@ export class CanvasScene {
         eCtx.moveTo(tx, ty);
         eCtx.lineTo(px, py);
         eCtx.stroke();
+      } else if (pr.isLobbed) {
+        const t = Math.max(0, Math.min(1, 1 - pr.life / Math.max(0.01, pr.maxLife)));
+        const peak = pr.size >= 7 ? 74 : 32;
+        const arcH = 4 * t * (1 - t) * peak * scale;
+        // Landing danger ring for heavy mortars
+        if (pr.size >= 7) {
+          const lx = this.toScreenX(pr.x + pr.vx * pr.life);
+          const ly = this.toScreenY(pr.y + pr.vy * pr.life);
+          const lr = Math.max(6, Math.round((pr.explodeRadius ?? 110) * scale * 0.42));
+          sCtx.save();
+          sCtx.strokeStyle = Math.floor(sim.time * 18) % 2 === 0 ? '#ff6b1a' : '#ffe875';
+          sCtx.globalAlpha = 0.4 + 0.35 * t;
+          sCtx.lineWidth = 1.5;
+          sCtx.beginPath();
+          sCtx.arc(lx, ly, lr * (1 - t * 0.25), 0, Math.PI * 2);
+          sCtx.stroke();
+          sCtx.restore();
+        }
+        // Ground shadow ellipse
+        sCtx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        sCtx.beginPath();
+        sCtx.ellipse(px, py, Math.max(3, rad * 0.9), Math.max(2, rad * 0.45), 0, 0, Math.PI * 2);
+        sCtx.fill();
+        // Elevated glowing mortar shell
+        sCtx.fillStyle = pr.color;
+        sCtx.beginPath();
+        sCtx.arc(px, py - arcH, rad + 1, 0, Math.PI * 2);
+        sCtx.fill();
+        sCtx.fillStyle = '#ffe875';
+        sCtx.beginPath();
+        sCtx.arc(px, py - arcH, Math.max(1.5, rad * 0.45), 0, Math.PI * 2);
+        sCtx.fill();
+        eCtx.fillStyle = pr.color;
+        eCtx.beginPath();
+        eCtx.arc(px, py - arcH, rad + 1.8, 0, Math.PI * 2);
+        eCtx.fill();
+      } else if (pr.drag && pr.drag > 0) {
+        const hop = Math.abs(Math.sin((pr.maxLife - pr.life) * 14)) * 6 * scale;
+        sCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        sCtx.beginPath();
+        sCtx.ellipse(px, py + 2, rad * 0.85, rad * 0.4, 0, 0, Math.PI * 2);
+        sCtx.fill();
+        sCtx.fillStyle = '#334155';
+        sCtx.beginPath();
+        sCtx.arc(px, py - hop, rad, 0, Math.PI * 2);
+        sCtx.fill();
+        // Color-coded elemental stripe/band so Frag, Incendiary, Acid & EMP read clearly mid-bounce
+        sCtx.strokeStyle = pr.color;
+        sCtx.lineWidth = 1.2;
+        sCtx.beginPath();
+        sCtx.arc(px, py - hop, Math.max(1.5, rad - 0.6), 0, Math.PI * 2);
+        sCtx.stroke();
+        const sparkCol = Math.floor(sim.time * 22) % 2 === 0 ? '#ff2a6d' : '#ffe875';
+        sCtx.fillStyle = sparkCol;
+        sCtx.beginPath();
+        sCtx.arc(px, py - hop - rad * 0.7, Math.max(1.5, rad * 0.4), 0, Math.PI * 2);
+        sCtx.fill();
+        eCtx.fillStyle = pr.color;
+        eCtx.beginPath();
+        eCtx.arc(px, py - hop, rad * 0.85, 0, Math.PI * 2);
+        eCtx.fill();
       } else {
         sCtx.fillStyle = pr.color;
         sCtx.beginPath();

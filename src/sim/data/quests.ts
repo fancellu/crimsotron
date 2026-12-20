@@ -10,7 +10,7 @@ export const QUEST_TIER_NAMES: Record<1 | 2 | 3, string> = {
   3: 'OMEGA PROTOCOL',
 };
 
-/** 4 kinetic starter weapons; the remaining 32 unlock by clearing Quests. */
+/** 4 kinetic starter weapons; the remaining 40 unlock by clearing Quests. */
 export const STARTER_WEAPONS: readonly WeaponId[] = [
   'pulse_pistol',
   'assault_rifle',
@@ -109,6 +109,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     survivors: 1,
     llamas: 1,
     unlockWeapon: 'dragonbreath',
+    unlockBonusWeapon: 'incendiary_grenade',
     unlockBonusPerk: 'bandage',
     groups: [
       { enemy: 'grunt', count: 10, delay: 0.3, interval: 0.52, edge: 'sides' },
@@ -126,6 +127,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 0.9,
     survivors: 0,
     llamas: 1,
+    unlockWeapon: 'frag_grenade',
     unlockPerk: 'piercing_core',
     unlockBonusPerk: 'uranium_bullets',
     groups: [
@@ -162,6 +164,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 0.92,
     survivors: 2,
     llamas: 2,
+    unlockWeapon: 'grenade_launcher',
     unlockPerk: 'pyromaniac',
     unlockBonusPerk: 'doctor',
     groups: [
@@ -198,6 +201,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 0.96,
     survivors: 1,
     llamas: 1,
+    unlockWeapon: 'acid_grenade',
     unlockPerk: 'toxic_avenger',
     unlockBonusPerk: 'monster_vision',
     groups: [
@@ -234,6 +238,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 1.0,
     survivors: 2,
     llamas: 1,
+    unlockWeapon: 'emp_grenade',
     unlockPerk: 'high_voltage',
     unlockBonusPerk: 'hot_tempered',
     groups: [
@@ -424,6 +429,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 1.07,
     survivors: 2,
     llamas: 2,
+    unlockWeapon: 'siege_mortar',
     unlockPerk: 'plaguebearer',
     unlockBonusPerk: 'jinxed',
     groups: [
@@ -523,6 +529,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 1.12,
     survivors: 1,
     llamas: 1,
+    unlockWeapon: 'concussion_cannon',
     unlockPerk: 'mr_melee',
     unlockBonusPerk: 'angry_reloader',
     groups: [
@@ -560,6 +567,7 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
     speedScale: 1.12,
     survivors: 1,
     llamas: 1,
+    unlockWeapon: 'cluster_mortar',
     unlockPerk: 'volatile_toss',
     unlockBonusPerk: 'death_clock',
     groups: [

@@ -12,7 +12,8 @@ export type DamageType =
   | 'emp'
   | 'timeslow'
   | 'poison'
-  | 'lightning';
+  | 'lightning'
+  | 'explosion';
 
 export const ALL_DAMAGE_TYPES: readonly DamageType[] = [
   'bullet',
@@ -23,6 +24,7 @@ export const ALL_DAMAGE_TYPES: readonly DamageType[] = [
   'timeslow',
   'poison',
   'lightning',
+  'explosion',
 ];
 
 export type PlayerAvatar = 'soldier' | 'llama';
@@ -89,7 +91,16 @@ export type WeaponId =
   | 'blade_gun'
   | 'plasma_cannon'
   | 'gauss_shotgun'
-  | 'ion_shotgun';
+  | 'ion_shotgun'
+  // Explosion weapons
+  | 'frag_grenade'
+  | 'grenade_launcher'
+  | 'siege_mortar'
+  | 'concussion_cannon'
+  | 'cluster_mortar'
+  | 'incendiary_grenade'
+  | 'acid_grenade'
+  | 'emp_grenade';
 
 export type PowerupId =
   | 'medkit'
@@ -123,7 +134,9 @@ export type SynergyId =
   | 'stasis_lock'
   | 'armor_shred'
   | 'superconductor'
-  | 'plague_melt';
+  | 'plague_melt'
+  | 'shrapnel_burst'
+  | 'fuel_air_blast';
 
 export type PerkId =
   | 'fast_loader'
@@ -414,6 +427,10 @@ export interface ProjectileState {
   isBlade?: boolean;
   isPlasmaCannon?: boolean;
   isCruiseMissile?: boolean;
+  isLobbed?: boolean;
+  drag?: number;
+  clusterCount?: number;
+  isConcussion?: boolean;
   dead: boolean;
 }
 
@@ -574,7 +591,7 @@ export interface RunTelemetry {
 
 export type SimEvent =
   | { type: 'fire'; x: number; y: number; angle: number; weaponId: WeaponId; damageType: DamageType }
-  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId; isDot?: boolean }
+  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId; isDot?: boolean; resisted?: boolean }
   | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
   | { type: 'shatter'; x: number; y: number }
   | { type: 'energizer_eat'; x: number; y: number; points: number }

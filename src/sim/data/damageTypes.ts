@@ -48,7 +48,7 @@ export const DAMAGE_TYPE_DEFS: Record<DamageType, DamageTypeDef> = {
     shortLabel: 'EMP',
     color: '#22f3ff',
     glowColor: '#00b7ff',
-    description: '1.6x vs robot & shielded. Stuns bots & clears bullets.',
+    description: '1.55x vs robot, 1.65x vs shielded (stuns & clears bullets). 0.2x vs bio (no stun).',
   },
   timeslow: {
     id: 'timeslow',
@@ -64,7 +64,7 @@ export const DAMAGE_TYPE_DEFS: Record<DamageType, DamageTypeDef> = {
     shortLabel: 'PSN',
     color: '#42e66a',
     glowColor: '#16a34a',
-    description: 'Stacks up to 5x Venom DoT. Toxic cloud on death.',
+    description: '1.35x vs bio (stacks 5x Venom & clouds). 0.2x vs robot (no poison).',
   },
   lightning: {
     id: 'lightning',
@@ -73,6 +73,14 @@ export const DAMAGE_TYPE_DEFS: Record<DamageType, DamageTypeDef> = {
     color: '#69c8ff',
     glowColor: '#38bdf8',
     description: 'Chains instant arcs to nearby targets.',
+  },
+  explosion: {
+    id: 'explosion',
+    label: 'Explosion',
+    shortLabel: 'EXP',
+    color: '#ff922b',
+    glowColor: '#ff5400',
+    description: '1.4x vs armored & 1.2x vs bio clusters. Heavy blast radius & knockback.',
   },
 };
 
@@ -156,7 +164,27 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     color: '#4ade80',
     description: 'Acid + Poison adds +2 Venom stacks & spawns a poison cloud.',
   },
+  shrapnel_burst: {
+    id: 'shrapnel_burst',
+    label: 'SHRAPNEL BURST!',
+    color: '#d9f99d',
+    description: 'Explosion + Acid deals +35% crit & sprays 6 piercing shrapnel shards.',
+  },
+  fuel_air_blast: {
+    id: 'fuel_air_blast',
+    label: 'FUEL-AIR BLAST!',
+    color: '#ff5400',
+    description: 'Explosion + Fire triggers +30% crit thermobaric blast & flame pool.',
+  },
 };
+
+export function canBePoisoned(tags: readonly EnemyTag[]): boolean {
+  return !tags.includes('robot') || tags.includes('bio');
+}
+
+export function canBeEmpStunned(tags: readonly EnemyTag[]): boolean {
+  return tags.includes('robot') || tags.includes('shielded');
+}
 
 export function getTypeTagMultiplier(damageType: DamageType, tags: readonly EnemyTag[]): number {
   let mult = 1;
@@ -185,16 +213,23 @@ export function getTypeTagMultiplier(damageType: DamageType, tags: readonly Enem
     case 'emp':
       if (isRobot) mult *= 1.55;
       if (isShielded) mult *= 1.65;
+      if (isBio && !isRobot && !isShielded) mult *= 0.2;
       break;
     case 'timeslow':
       break;
     case 'poison':
       if (isBio) mult *= 1.35;
-      if (isRobot && !isBio) mult *= 0.8;
+      if (isRobot && !isBio) mult *= 0.2;
       break;
     case 'lightning':
       if (isRobot) mult *= 1.25;
       if (isShielded) mult *= 1.2;
+      break;
+    case 'explosion':
+      if (isArmored) mult *= 1.4;
+      if (isBio) mult *= 1.2;
+      if (isRobot) mult *= 1.05;
+      if (isShielded) mult *= 0.85;
       break;
   }
   return mult;

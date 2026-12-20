@@ -53,6 +53,9 @@ describe('GameSim core mechanics', () => {
     const dummy = sim.spawnEnemy('boss_omegatron', 'any', 640, 420);
     dummy.hp = 50000;
     dummy.maxHp = 50000;
+    const bioDummy = sim.spawnEnemy('spitter', 'any', 640, 500);
+    bioDummy.hp = 50000;
+    bioDummy.maxHp = 50000;
     const neighbor = sim.spawnEnemy('hulk', 'any', 690, 420);
     neighbor.hp = 5000;
     neighbor.maxHp = 5000;
@@ -60,21 +63,23 @@ describe('GameSim core mechanics', () => {
     sim.step(FIXED_DT, emptyInput());
 
     const resetStatuses = (): void => {
-      dummy.burnTimer = 0;
-      dummy.acidTimer = 0;
-      dummy.poisonTimer = 0;
-      dummy.poisonStacks = 0;
-      dummy.empStunTimer = 0;
-      dummy.slowTimer = 0;
-      dummy.synergyCooldown = 0;
+      for (const t of [dummy, bioDummy]) {
+        t.burnTimer = 0;
+        t.acidTimer = 0;
+        t.poisonTimer = 0;
+        t.poisonStacks = 0;
+        t.empStunTimer = 0;
+        t.slowTimer = 0;
+        t.synergyCooldown = 0;
+      }
     };
 
-    // 1. Poison + Fire => TOXIC BLAST
+    // 1. Poison + Fire => TOXIC BLAST (on bio target — robots are immune to Poison!)
     resetStatuses();
-    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
-    expect(dummy.poisonStacks).toBe(1);
-    sim.damageEnemy(dummy, 25, 'fire', 0, 0);
-    expect(dummy.burnTimer).toBeGreaterThan(0);
+    sim.damageEnemy(bioDummy, 20, 'poison', 0, 0);
+    expect(bioDummy.poisonStacks).toBe(1);
+    sim.damageEnemy(bioDummy, 25, 'fire', 0, 0);
+    expect(bioDummy.burnTimer).toBeGreaterThan(0);
 
     // 2. Acid + Lightning => ELECTROLYSIS
     resetStatuses();
@@ -111,10 +116,10 @@ describe('GameSim core mechanics', () => {
     sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
     expect(sim.lightningArcs.length).toBeGreaterThan(arcsBefore);
 
-    // 8. Poison + EMP => NEUROTOXIN
+    // 8. Poison + EMP => NEUROTOXIN (on bio target)
     resetStatuses();
-    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
-    sim.damageEnemy(dummy, 25, 'emp', 0, 0);
+    sim.damageEnemy(bioDummy, 20, 'poison', 0, 0);
+    sim.damageEnemy(bioDummy, 25, 'emp', 0, 0);
 
     // 9. Time-Slow + EMP => STASIS LOCK (spawns free timeslow bubble)
     resetStatuses();
@@ -132,22 +137,35 @@ describe('GameSim core mechanics', () => {
     sim.damageEnemy(dummy, 20, 'timeslow', 0, 0);
     sim.damageEnemy(dummy, 25, 'lightning', 0, 0);
 
-    // 12. Poison + Acid => PLAGUE MELT
+    // 12. Poison + Acid => PLAGUE MELT (on bio target)
     resetStatuses();
-    sim.damageEnemy(dummy, 20, 'poison', 0, 0);
-    sim.damageEnemy(dummy, 25, 'acid', 0, 0);
-    expect(dummy.poisonStacks).toBeGreaterThanOrEqual(3);
+    sim.damageEnemy(bioDummy, 20, 'poison', 0, 0);
+    sim.damageEnemy(bioDummy, 25, 'acid', 0, 0);
+    expect(bioDummy.poisonStacks).toBeGreaterThanOrEqual(3);
 
-    expect(sim.telemetry.combos).toBe(12);
+    // 13. Acid + Explosion => SHRAPNEL BURST (6 shrapnel shards)
+    resetStatuses();
+    sim.projectiles = [];
+    sim.damageEnemy(dummy, 20, 'acid', 0, 0);
+    sim.damageEnemy(dummy, 25, 'explosion', 0, 0);
+    expect(sim.projectiles.length).toBe(6);
+
+    // 14. Fire + Explosion => FUEL-AIR BLAST
+    resetStatuses();
+    sim.damageEnemy(dummy, 20, 'fire', 0, 0);
+    sim.damageEnemy(dummy, 25, 'explosion', 0, 0);
+
+    expect(sim.telemetry.combos).toBe(14);
     // Cooldown prevents rapid-fire synergy spam on the very next hit
     expect(dummy.synergyCooldown).toBeGreaterThan(0);
     sim.damageEnemy(dummy, 25, 'acid', 0, 0);
-    expect(sim.telemetry.combos).toBe(12);
+    expect(sim.telemetry.combos).toBe(14);
 
     expect(sim.getDamageTypesUsed().sort()).toEqual([
       'acid',
       'bullet',
       'emp',
+      'explosion',
       'fire',
       'laser',
       'lightning',
@@ -962,7 +980,7 @@ describe('GameSim core mechanics', () => {
     vSim.player.invulnTimer = 0;
     vSim.player.shield = 0;
     vSim.getActiveSlot().reloadTimer = 1.0;
-    const attacker = vSim.spawnEnemy('grunt', 'any', vSim.player.x + 4, vSim.player.y);
+    const attacker = vSim.spawnEnemy('swarmer', 'any', vSim.player.x + 4, vSim.player.y);
     attacker.hp = 100;
     attacker.damage = 20;
     vSim.step(FIXED_DT, emptyInput());
@@ -1123,8 +1141,8 @@ describe('GameSim core mechanics', () => {
     expect(beSim.player.overdriveTimer).toBeCloseTo(beBase.player.overdriveTimer * 1.5, 2);
   });
 
-  it('Crimsonland 31-weapon parity: 36 weapons total, unlocks, and new weapon specials', () => {
-    expect(ALL_WEAPON_IDS.length).toBe(36);
+  it('Crimsonland 31-weapon parity: 44 weapons total, unlocks, and new weapon specials', () => {
+    expect(ALL_WEAPON_IDS.length).toBe(44);
     expect(STARTER_WEAPONS.length).toBe(4);
 
     // Every non-starter weapon is unlockable via Quest Mode
@@ -1710,5 +1728,229 @@ describe('GameSim core mechanics', () => {
     expect(ev11).not.toBeNull();
     expect(ev11!.themeIndex).toBe(5);
     expect(ev11!.isHerdWave).toBe(true);
+  });
+
+  it('supports explosion damage type weapons: Frag Grenade, Siege Mortar, Cluster Mortar & Concussion Cannon', () => {
+    // 1. Frag Grenade decelerates with drag and detonates in splash damage
+    const gSim = new GameSim({ seed: 8001 });
+    gSim.enemies = [];
+    gSim.spawns = [];
+    gSim.projectiles = [];
+    gSim.player.slots[0] = gSim.makeWeaponSlot('frag_grenade');
+    gSim.player.activeSlot = 0;
+    gSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    expect(gSim.projectiles.length).toBe(1);
+    const gren = gSim.projectiles[0]!;
+    expect(gren.damageType).toBe('explosion');
+    expect(gren.drag).toBeGreaterThan(0);
+    const initialSpd = Math.hypot(gren.vx, gren.vy);
+    for (let i = 0; i < 15; i++) gSim.step(FIXED_DT, emptyInput());
+    expect(Math.hypot(gren.vx, gren.vy)).toBeLessThan(initialSpd * 0.8);
+
+    // 2. Siege Mortar is lobbed, flies OVER an intervening grunt, and detonates at aim distance
+    const mSim = new GameSim({ seed: 8002 });
+    mSim.enemies = [];
+    mSim.spawns = [];
+    mSim.projectiles = [];
+    mSim.player.slots[0] = mSim.makeWeaponSlot('siege_mortar');
+    mSim.player.activeSlot = 0;
+    const passerby = mSim.spawnEnemy('grunt', 'any', mSim.player.x + 110, mSim.player.y);
+    passerby.speed = 0;
+    passerby.hp = 200;
+    const target = mSim.spawnEnemy('hulk', 'any', mSim.player.x + 260, mSim.player.y);
+    target.speed = 0;
+    target.hp = 500;
+    mSim.step(FIXED_DT, {
+      ...emptyInput(),
+      aimX: 1,
+      aimY: 0,
+      aimWorldX: target.x,
+      aimWorldY: target.y,
+      fire: true,
+    });
+    expect(mSim.projectiles[0]!.isLobbed).toBe(true);
+    // Advance halfway: shell should fly right over passerby without hurting it
+    for (let i = 0; i < 18; i++) mSim.step(FIXED_DT, emptyInput());
+    expect(passerby.hp).toBe(200);
+    // Advance to impact: target takes heavy explosion splash damage
+    for (let i = 0; i < 45; i++) mSim.step(FIXED_DT, emptyInput());
+    expect(target.hp).toBeLessThan(500);
+    expect(mSim.telemetry.damageByType.explosion).toBeGreaterThan(0);
+
+    // 3. Cluster Mortar scatters 5 secondary lobbed bomblets on detonation
+    const cSim = new GameSim({ seed: 8003 });
+    cSim.enemies = [];
+    cSim.spawns = [];
+    cSim.projectiles = [];
+    cSim.player.slots[0] = cSim.makeWeaponSlot('cluster_mortar');
+    cSim.player.activeSlot = 0;
+    cSim.step(FIXED_DT, {
+      ...emptyInput(),
+      aimX: 1,
+      aimY: 0,
+      aimWorldX: cSim.player.x + 180,
+      aimWorldY: cSim.player.y,
+      fire: true,
+    });
+    expect(cSim.projectiles[0]!.clusterCount).toBe(5);
+    let maxBomblets = 0;
+    for (let i = 0; i < 65; i++) {
+      cSim.step(FIXED_DT, emptyInput());
+      const bomblets = cSim.projectiles.filter((p) => p.isLobbed && !p.clusterCount).length;
+      if (bomblets > maxBomblets) maxBomblets = bomblets;
+    }
+    expect(maxBomblets).toBe(5);
+
+    // 4. Concussion Cannon applies strong knockback and brief stagger slow
+    const ccSim = new GameSim({ seed: 8004 });
+    ccSim.enemies = [];
+    ccSim.spawns = [];
+    ccSim.projectiles = [];
+    ccSim.player.slots[0] = ccSim.makeWeaponSlot('concussion_cannon');
+    ccSim.player.activeSlot = 0;
+    const hulk = ccSim.spawnEnemy('hulk', 'any', ccSim.player.x + 120, ccSim.player.y);
+    hulk.speed = 1;
+    hulk.hp = 600;
+    const startX = hulk.x;
+    ccSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    for (let i = 0; i < 30; i++) ccSim.step(FIXED_DT, emptyInput());
+    expect(hulk.slowTimer).toBeGreaterThan(0);
+    expect(hulk.x).toBeGreaterThan(startX + 10);
+
+    // 5. Elemental grenades: Incendiary (fire hazard), Acid (acid hazard), EMP (bullet-clearing on fuse)
+    const incSim = new GameSim({ seed: 8005 });
+    incSim.enemies = [];
+    incSim.spawns = [];
+    incSim.projectiles = [];
+    incSim.hazards = [];
+    incSim.player.slots[0] = incSim.makeWeaponSlot('incendiary_grenade');
+    incSim.player.activeSlot = 0;
+    incSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    for (let i = 0; i < 65; i++) incSim.step(FIXED_DT, emptyInput());
+    expect(incSim.hazards.some((h) => h.kind === 'fire')).toBe(true);
+
+    const acSim = new GameSim({ seed: 8006 });
+    acSim.enemies = [];
+    acSim.spawns = [];
+    acSim.projectiles = [];
+    acSim.hazards = [];
+    acSim.player.slots[0] = acSim.makeWeaponSlot('acid_grenade');
+    acSim.player.activeSlot = 0;
+    acSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    for (let i = 0; i < 65; i++) acSim.step(FIXED_DT, emptyInput());
+    expect(acSim.hazards.some((h) => h.kind === 'acid')).toBe(true);
+
+    const empSim = new GameSim({ seed: 8007 });
+    empSim.enemies = [];
+    empSim.spawns = [];
+    empSim.projectiles = [];
+    empSim.player.slots[0] = empSim.makeWeaponSlot('emp_grenade');
+    empSim.player.activeSlot = 0;
+    empSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    const empG = empSim.projectiles[0]!;
+    expect(empG.empPulse).toBe(true);
+    // Place an enemy bullet right next to the grenade just before fuse pops
+    empG.life = FIXED_DT * 0.5;
+    empSim.projectiles.push({
+      id: 9999,
+      owner: 'enemy',
+      damageType: 'laser',
+      x: empG.x + 25,
+      y: empG.y,
+      prevX: empG.x + 25,
+      prevY: empG.y,
+      vx: 0,
+      vy: 0,
+      radius: 5,
+      damage: 10,
+      life: 3,
+      maxLife: 3,
+      pierce: 0,
+      bounces: 0,
+      knockback: 0,
+      hitIds: [],
+      color: '#38bdf8',
+      size: 5,
+      dead: false,
+    });
+    empSim.step(FIXED_DT, emptyInput());
+    expect(empSim.projectiles.some((p) => p.owner === 'enemy' && !p.dead)).toBe(false);
+  });
+
+  it('enforces biological vs mechanical elemental immunities (no poison on robots, no EMP stun on pure bios)', () => {
+    // 1. Robots take 0.2x poison dmg, gain 0 poison stacks, and ignore poison_bullets / veins_of_poison
+    const rSim = new GameSim({ seed: 9001 });
+    rSim.enemies = [];
+    rSim.spawns = [];
+    const bot = rSim.spawnEnemy('hulk', 'any', 640, 420);
+    bot.hp = 500;
+    bot.maxHp = 500;
+    rSim.damageEnemy(bot, 100, 'poison', 0, 0);
+    expect(bot.hp).toBeCloseTo(480, 1); // 100 * 0.2 = 20 dmg
+    expect(bot.poisonStacks).toBe(0);
+    expect(bot.poisonTimer).toBe(0);
+
+    // Veins of Poison melee contact does not poison a robot
+    rSim.player.perks.veins_of_poison = 1;
+    rSim.player.shield = 0;
+    rSim.player.invulnTimer = 0;
+    bot.x = rSim.player.x;
+    bot.y = rSim.player.y;
+    rSim.step(FIXED_DT, emptyInput());
+    expect(bot.poisonStacks).toBe(0);
+
+    // 2. Pure bio enemies take 0.2x EMP dmg & 0 EMP stun (direct + EMP grenade explosion), while bullets still clear
+    const bSim = new GameSim({ seed: 9002 });
+    bSim.enemies = [];
+    bSim.spawns = [];
+    bSim.projectiles = [];
+    const bio = bSim.spawnEnemy('spitter', 'any', bSim.player.x + 80, bSim.player.y);
+    bio.hp = 500;
+    bio.maxHp = 500;
+    bSim.damageEnemy(bio, 100, 'emp', 0, 0);
+    expect(bio.hp).toBeCloseTo(480, 1); // 100 * 0.2 = 20 dmg
+    expect(bio.empStunTimer).toBe(0);
+
+    // Confirm resisted: true emits on hit event for both poison->robot and emp->bio
+    const robotHulk = bSim.spawnEnemy('hulk', 'any', bSim.player.x + 220, bSim.player.y);
+    robotHulk.hp = 500;
+    robotHulk.maxHp = 500;
+    bSim.player.slots[0] = bSim.makeWeaponSlot('emp_grenade');
+    bSim.player.activeSlot = 0;
+    bSim.step(FIXED_DT, { ...emptyInput(), aimX: 1, aimY: 0, fire: true });
+    const empG = bSim.projectiles[0]!;
+    empG.x = bio.x;
+    empG.y = bio.y;
+    empG.life = FIXED_DT * 0.5;
+    bSim.projectiles.push({
+      id: 9500,
+      owner: 'enemy',
+      damageType: 'laser',
+      x: bio.x + 15,
+      y: bio.y,
+      prevX: bio.x + 15,
+      prevY: bio.y,
+      vx: 0,
+      vy: 0,
+      radius: 5,
+      damage: 10,
+      life: 3,
+      maxLife: 3,
+      pierce: 0,
+      bounces: 0,
+      knockback: 0,
+      hitIds: [],
+      color: '#38bdf8',
+      size: 5,
+      dead: false,
+    });
+    const evs = bSim.step(FIXED_DT, emptyInput());
+    expect(bio.empStunTimer).toBe(0);
+    expect(bSim.projectiles.some((p) => p.owner === 'enemy' && !p.dead)).toBe(false);
+    expect(evs.some((ev) => ev.type === 'hit' && ev.targetType === 'spitter' && ev.resisted === true)).toBe(true);
+
+    // Contrast: EMP DOES stun robots
+    bSim.damageEnemy(robotHulk, 50, 'emp', 0, 0);
+    expect(robotHulk.empStunTimer).toBeGreaterThan(0);
   });
 });

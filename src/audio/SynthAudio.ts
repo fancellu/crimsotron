@@ -23,6 +23,8 @@ type SfxKey =
   | 'fire_rocket'
   | 'fire_rail'
   | 'fire_blade'
+  | 'fire_grenade'
+  | 'fire_mortar'
   | 'pop_default'
   | 'pop_emp'
   | 'pop_acid'
@@ -811,6 +813,46 @@ export class SynthAudio {
         rate = 1.22;
         vol = 0.24;
         break;
+      case 'frag_grenade':
+        key = 'fire_grenade';
+        rate = 1.05;
+        vol = 0.28;
+        break;
+      case 'incendiary_grenade':
+        key = 'fire_grenade';
+        rate = 0.96;
+        vol = 0.28;
+        break;
+      case 'acid_grenade':
+        key = 'fire_grenade';
+        rate = 1.12;
+        vol = 0.28;
+        break;
+      case 'emp_grenade':
+        key = 'fire_grenade';
+        rate = 1.24;
+        vol = 0.3;
+        break;
+      case 'grenade_launcher':
+        key = 'fire_grenade';
+        rate = 0.88;
+        vol = 0.32;
+        break;
+      case 'concussion_cannon':
+        key = 'fire_grenade';
+        rate = 0.72;
+        vol = 0.36;
+        break;
+      case 'siege_mortar':
+        key = 'fire_mortar';
+        rate = 0.96;
+        vol = 0.36;
+        break;
+      case 'cluster_mortar':
+        key = 'fire_mortar';
+        rate = 0.82;
+        vol = 0.38;
+        break;
       case 'blow_torch':
         key = 'fire_fire';
         rate = 1.36;
@@ -832,7 +874,9 @@ export class SynthAudio {
                       ? 'fire_timeslow'
                       : damageType === 'poison'
                         ? 'fire_poison'
-                        : 'fire_lightning';
+                        : damageType === 'explosion'
+                          ? 'fire_grenade'
+                          : 'fire_lightning';
         vol =
           damageType === 'emp'
             ? 0.3
@@ -855,8 +899,9 @@ export class SynthAudio {
 
   private playExplosion(scale: number, damageType: DamageType, critical = false): void {
     const key: SfxKey = damageType === 'emp' ? 'explosion_emp' : 'explosion_fire';
-    const rate = Math.max(0.65, Math.min(1.25, 1.15 - scale * 0.22));
-    this.playBuffered(key, 'explosion', Math.min(0.55, 0.34 * scale), rate, critical);
+    const boost = damageType === 'explosion' ? 1.18 : 1.0;
+    const rate = Math.max(0.6, Math.min(1.25, (1.15 - scale * 0.22) * (damageType === 'explosion' ? 0.88 : 1)));
+    this.playBuffered(key, 'explosion', Math.min(0.62, 0.34 * scale * boost), rate, critical);
   }
 
   private async prerenderSfxBuffers(): Promise<void> {
@@ -972,6 +1017,17 @@ export class SynthAudio {
     await bake('fire_pulse', 0.075, (c, nb) => {
       addTone(c, 740, 240, 0.065, 'sine', 0.85);
       addNoise(c, nb, 0.03, 2600, 0.38, 'highpass');
+    });
+    await bake('fire_grenade', 0.16, (c, nb) => {
+      // Hollow launcher "THOOMP!" + crisp mechanical click
+      addTone(c, 190, 62, 0.15, 'sine', 0.92);
+      addNoise(c, nb, 0.04, 1800, 0.45, 'bandpass');
+    });
+    await bake('fire_mortar', 0.28, (c, nb) => {
+      // Deep artillery "THWUMP!" + rising shell whistle
+      addTone(c, 135, 44, 0.24, 'triangle', 0.95);
+      addTone(c, 380, 780, 0.18, 'sine', 0.32, 0.04);
+      addNoise(c, nb, 0.12, 650, 0.52, 'lowpass');
     });
     await bake('fire_ion_rapid', 0.09, (c, nb) => {
       addTone(c, 1620, 440, 0.08, 'sawtooth', 0.72);

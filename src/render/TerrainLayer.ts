@@ -221,10 +221,10 @@ export class TerrainLayer {
       enemyType === 'spiker';
 
     // Splat / scorch base
-    if (damageType === 'fire') {
-      ctx.fillStyle = 'rgba(15, 10, 8, 0.55)';
+    if (damageType === 'fire' || damageType === 'explosion') {
+      ctx.fillStyle = damageType === 'explosion' ? 'rgba(10, 8, 8, 0.68)' : 'rgba(15, 10, 8, 0.55)';
       ctx.beginPath();
-      ctx.arc(x, y, radius * 1.15, 0, Math.PI * 2);
+      ctx.arc(x, y, radius * (damageType === 'explosion' ? 1.35 : 1.15), 0, Math.PI * 2);
       ctx.fill();
     } else if (damageType === 'acid') {
       ctx.fillStyle = 'rgba(72, 185, 25, 0.25)';
@@ -277,6 +277,18 @@ export class TerrainLayer {
       ctx.globalAlpha = 0.2;
       ctx.beginPath();
       ctx.arc(x, y, radius * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (damageType === 'explosion') {
+      ctx.fillStyle = '#09090b';
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ff5400';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.68, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
