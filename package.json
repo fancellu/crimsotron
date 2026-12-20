@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "balance": "tsx scripts/balance.ts"
+    "balance": "tsx scripts/balance.ts",
+    "balance:quests": "tsx scripts/balanceQuests.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

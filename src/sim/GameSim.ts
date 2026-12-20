@@ -394,7 +394,7 @@ export class GameSim {
     this.lastProgressTime = 0;
     this.questIdleClearTimer = 0;
     this.weightDropTimer = this.rng.range(14, 19);
-    this.baiterTimer = 50;
+    this.baiterTimer = this.mode === 'quest' ? 45 : 50;
     this.bossSupplyTimer = this.levelDef.bossSupplyInterval ?? 10;
     this.telemetry.maxLevel = Math.max(this.telemetry.maxLevel, this.levelNumber);
     this.currentLevelStats = this.createLevelStats(this.levelNumber);
@@ -2069,8 +2069,11 @@ export class GameSim {
       }
     }
 
-    // Track I: anti-stall Neon Baiter warp-in if a non-boss wave drags past 50s
-    if ((this.mode === 'campaign' || this.mode === 'quest') && !this.levelDef.isBoss) {
+    // Track I: anti-stall Neon Baiter warp-in (Campaign: past 50s; Quest: only after all spawns finish)
+    if (
+      !this.levelDef.isBoss &&
+      (this.mode === 'campaign' || (this.mode === 'quest' && this.allSpawnsDone()))
+    ) {
       this.baiterTimer -= dt;
       if (this.baiterTimer <= 0) {
         this.baiterTimer = 22;

@@ -1697,6 +1697,42 @@ describe('GameSim core mechanics', () => {
     expect(bSim.enemies.some((e) => e.type === 'baiter')).toBe(true);
   });
 
+  it('defers Quest Baiter warp-in until all scripted spawns finish', () => {
+    const qSim = new GameSim({ seed: 6005, mode: 'quest', questId: '1.1' });
+    qSim.enemies = [];
+    qSim.spawns = [
+      { enemy: 'grunt', count: 1, delay: 999, interval: 1, spawned: 0, timer: 999, edge: 'sides' },
+    ];
+    const anchor = qSim.spawnEnemy('hulk', 'any', qSim.player.x + 500, qSim.player.y);
+    anchor.hp = 99999;
+    anchor.speed = 0;
+
+    // While scripted spawns are pending, 52s elapses with no Baiter warp-in
+    let sawEarlyWarp = false;
+    for (let i = 0; i < Math.ceil(52 / FIXED_DT); i++) {
+      const evs = qSim.step(FIXED_DT, emptyInput());
+      if (evs.some((ev) => ev.type === 'baiter_warp')) {
+        sawEarlyWarp = true;
+        break;
+      }
+    }
+    expect(sawEarlyWarp).toBe(false);
+    expect(qSim.enemies.some((e) => e.type === 'baiter')).toBe(false);
+
+    // Once all spawns finish, stalling past 45s triggers a Baiter warp-in
+    qSim.spawns[0]!.spawned = qSim.spawns[0]!.count;
+    let sawLateWarp = false;
+    for (let i = 0; i < Math.ceil(46 / FIXED_DT); i++) {
+      const evs = qSim.step(FIXED_DT, emptyInput());
+      if (evs.some((ev) => ev.type === 'baiter_warp')) {
+        sawLateWarp = true;
+        break;
+      }
+    }
+    expect(sawLateWarp).toBe(true);
+    expect(qSim.enemies.some((e) => e.type === 'baiter')).toBe(true);
+  });
+
   it('emits themeIndex and isHerdWave metadata on wave_start for Track J chroma strobes', () => {
     // Sector 1 has only 1 Beastie -> not a herd wave
     const s1 = new GameSim({ seed: 7001, mode: 'campaign', startLevel: 1 });
