@@ -1,5 +1,32 @@
 import { ARENA_MARGIN } from '../sim/GameSim';
+import { ENEMY_DEFS } from '../sim/data/enemies';
 import { WORLD_H, WORLD_W, type DamageType, type EnemyId } from '../sim/types';
+
+interface BloodPalette {
+  pool: string;
+  dark: string;
+  drop: string;
+  glint: string;
+}
+
+const BLOOD_FRESH: BloodPalette = {
+  pool: 'rgba(150, 8, 22, 0.55)',
+  dark: 'rgba(92, 4, 14, 0.7)',
+  drop: 'rgba(178, 14, 30, 0.75)',
+  glint: 'rgba(255, 120, 120, 0.35)',
+};
+
+const BLOOD_DRIED: BloodPalette = {
+  pool: 'rgba(80, 10, 14, 0.5)',
+  dark: 'rgba(48, 6, 8, 0.65)',
+  drop: 'rgba(96, 12, 16, 0.6)',
+  glint: 'rgba(160, 60, 40, 0.25)',
+};
+
+/** Derived from enemy tags so new biological enemies bleed automatically. */
+const BIO_ENEMIES: ReadonlySet<EnemyId> = new Set(
+  (Object.keys(ENEMY_DEFS) as EnemyId[]).filter((id) => ENEMY_DEFS[id].tags.includes('bio'))
+);
 
 interface FloorTheme {
   bg: string;
@@ -105,7 +132,7 @@ const FLOOR_THEMES: readonly FloorTheme[] = [
 
 /**
  * Persistent offscreen terrain canvas supporting Crimsonland-style battle carnage:
- * scorch craters, alien ichor, oil burns, acid stains, EMP rings, and brass shells.
+ * scorch craters, blood pools and spray, oil burns, acid stains, EMP rings, and brass shells.
  */
 export class TerrainLayer {
   public readonly canvas: HTMLCanvasElement;
@@ -210,17 +237,47 @@ export class TerrainLayer {
     );
   }
 
-  public stampKillDecal(x: number, y: number, enemyType: EnemyId, radius: number, damageType: DamageType): void {
+  /**
+   * Crimsonland-style kill decal. Biological enemies leave crimson blood pools sprayed
+   * along the killing blow's direction; mechanical enemies leave oil/scorch marks.
+   * `gore` scales blood quantity (1 = normal, higher with the Bloody Mess perk).
+   */
+  public stampKillDecal(
+    x: number,
+    y: number,
+    enemyType: EnemyId,
+    radius: number,
+    damageType: DamageType,
+    dirX = 0,
+    dirY = 0,
+    gore = 1
+  ): void {
     const ctx = this.ctx;
-    const isBio =
-      enemyType === 'swarmer' ||
-      enemyType === 'spitter' ||
-      enemyType === 'prog' ||
-      enemyType === 'splitter' ||
-      enemyType === 'nest' ||
-      enemyType === 'spiker';
+    const isBio = BIO_ENEMIES.has(enemyType);
 
-    // Splat / scorch base
+    if (isBio) {
+      if (damageType === 'fire') {
+        // Charred husk with a dark blood fringe
+        ctx.fillStyle = 'rgba(15, 10, 8, 0.55)';
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        this.stampBloodPool(x, y, radius * 0.7, dirX, dirY, 0.6 * gore, BLOOD_DRIED);
+      } else if (damageType === 'acid') {
+        // Dissolved: acid stain bleeding into red
+        ctx.fillStyle = 'rgba(72, 185, 25, 0.25)';
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        this.stampBloodPool(x, y, radius * 0.8, dirX, dirY, 0.8 * gore, BLOOD_FRESH);
+      } else {
+        const big = damageType === 'explosion' ? 1.5 : 1;
+        this.stampBloodPool(x, y, radius * big, dirX, dirY, big * gore, BLOOD_FRESH);
+      }
+      return;
+    }
+
+    // Mechanical: scorch / oil base
     if (damageType === 'fire' || damageType === 'explosion') {
       ctx.fillStyle = damageType === 'explosion' ? 'rgba(10, 8, 8, 0.68)' : 'rgba(15, 10, 8, 0.55)';
       ctx.beginPath();
@@ -231,11 +288,6 @@ export class TerrainLayer {
       ctx.beginPath();
       ctx.arc(x, y, radius * 1.1, 0, Math.PI * 2);
       ctx.fill();
-    } else if (isBio) {
-      ctx.fillStyle = 'rgba(42, 165, 65, 0.28)';
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 0.9, 0, Math.PI * 2);
-      ctx.fill();
     } else {
       ctx.fillStyle = 'rgba(12, 14, 22, 0.45)';
       ctx.beginPath();
@@ -243,18 +295,82 @@ export class TerrainLayer {
       ctx.fill();
     }
 
-    // Small pixel splatter droplets
+    // Small pixel debris droplets
+    ctx.fillStyle = damageType === 'emp' ? 'rgba(34, 243, 255, 0.22)' : 'rgba(20, 22, 32, 0.42)';
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const d = radius * (0.4 + Math.random() * 1.1);
       const s = 2 + Math.floor(Math.random() * 3);
-      ctx.fillStyle = isBio
-        ? 'rgba(84, 215, 92, 0.34)'
-        : damageType === 'emp'
-          ? 'rgba(34, 243, 255, 0.22)'
-          : 'rgba(20, 22, 32, 0.42)';
       ctx.fillRect(Math.round(x + Math.cos(a) * d), Math.round(y + Math.sin(a) * d), s, s);
     }
+  }
+
+  /** A few blood drops thrown behind a non-lethal hit on a biological enemy. */
+  public stampBloodDrip(x: number, y: number, dirX: number, dirY: number, gore = 1): void {
+    const ctx = this.ctx;
+    const len = Math.hypot(dirX, dirY);
+    const hasDir = len > 0.001;
+    const ux = hasDir ? dirX / len : 0;
+    const uy = hasDir ? dirY / len : 0;
+    const n = Math.min(8, Math.round((2 + Math.random() * 2) * gore));
+    for (let i = 0; i < n; i++) {
+      const d = 3 + Math.random() * 16;
+      const jitterA = Math.random() * Math.PI * 2;
+      const jitter = hasDir ? 3 : 9;
+      const px = x + ux * d + Math.cos(jitterA) * jitter * Math.random();
+      const py = y + uy * d + Math.sin(jitterA) * jitter * Math.random();
+      const s = 1 + Math.floor(Math.random() * 2);
+      ctx.fillStyle = Math.random() < 0.5 ? BLOOD_FRESH.drop : BLOOD_FRESH.dark;
+      ctx.fillRect(Math.round(px), Math.round(py), s, s);
+    }
+  }
+
+  private stampBloodPool(
+    x: number,
+    y: number,
+    radius: number,
+    dirX: number,
+    dirY: number,
+    amount: number,
+    pal: BloodPalette
+  ): void {
+    const ctx = this.ctx;
+    const len = Math.hypot(dirX, dirY);
+    const hasDir = len > 0.001;
+    const ux = hasDir ? dirX / len : 0;
+    const uy = hasDir ? dirY / len : 0;
+
+    // Irregular pool: overlapping blobs, drifted along the blow direction
+    const blobs = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < blobs; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const off = radius * 0.45 * Math.random();
+      const drift = hasDir ? radius * 0.5 * Math.random() : 0;
+      const bx = x + Math.cos(a) * off + ux * drift;
+      const by = y + Math.sin(a) * off + uy * drift;
+      const br = radius * (0.45 + Math.random() * 0.4);
+      ctx.fillStyle = i === 0 ? pal.dark : pal.pool;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Spray: drops fanned along the blow direction (or radially), shrinking with distance
+    const drops = Math.min(40, Math.round((10 + Math.random() * 6) * amount));
+    const baseA = hasDir ? Math.atan2(uy, ux) : 0;
+    const spread = hasDir ? 0.75 : Math.PI;
+    ctx.fillStyle = pal.drop;
+    for (let i = 0; i < drops; i++) {
+      const a = baseA + (Math.random() * 2 - 1) * spread;
+      const t = Math.random();
+      const d = radius * (0.8 + t * 2.4 * Math.min(1.6, amount));
+      const s = t < 0.35 ? 3 : t < 0.75 ? 2 : 1;
+      ctx.fillRect(Math.round(x + Math.cos(a) * d), Math.round(y + Math.sin(a) * d), s, s);
+    }
+
+    // Wet highlight glint
+    ctx.fillStyle = pal.glint;
+    ctx.fillRect(Math.round(x - radius * 0.2), Math.round(y - radius * 0.25), 2, 1);
   }
 
   public stampExplosion(x: number, y: number, radius: number, damageType: DamageType): void {

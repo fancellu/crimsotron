@@ -44,7 +44,16 @@ export const ARENA_MARGIN = 26;
 const MAX_ENEMIES = 120;
 const MAX_PROJECTILES = 360;
 const MAX_PROJECTILE_POOL = 400;
+const MAX_SHOCKWAVE_POOL = 64;
 const MAX_HAZARDS = 40;
+
+const MULTI_PLASMA_FAN: ReadonlyArray<{ off: number; dmgMult: number; spd: number; size: number; color: string | null }> = [
+  { off: 0, dmgMult: 1, spd: 640, size: 5.5, color: null },
+  { off: -0.28, dmgMult: 1, spd: 640, size: 5.5, color: null },
+  { off: 0.28, dmgMult: 1, spd: 640, size: 5.5, color: null },
+  { off: -0.5, dmgMult: 0.55, spd: 760, size: 4, color: '#69c8ff' },
+  { off: 0.5, dmgMult: 0.55, spd: 760, size: 4, color: '#69c8ff' },
+];
 const MAX_PICKUPS = 90;
 const DROP_GRACE_SECONDS = 0.65;
 const LEVEL_CLEAR_DURATION = 2.4;
@@ -131,6 +140,7 @@ export class GameSim {
   private prevFirePressed = false;
 
   private readonly projectilePool: ProjectileState[] = [];
+  private readonly shockwavePool: ShockwaveVisual[] = [];
   private readonly enemyGrid: EnemyState[][] = Array.from(
     { length: GRID_COLS * GRID_ROWS },
     () => []
@@ -138,6 +148,9 @@ export class GameSim {
   private readonly dirtyGridCells: number[] = [];
   private readonly projQueryScratch: EnemyState[] = [];
   private readonly sepQueryScratch: EnemyState[] = [];
+  private readonly cruiseMissileScratch: ProjectileState[] = [];
+  private readonly aoeQueryStack: EnemyState[][] = [];
+  private aoeQueryDepth = 0;
   private readonly levelClearInput: InputFrame = {
     moveX: 0,
     moveY: 0,
@@ -323,6 +336,7 @@ export class GameSim {
       reloadDuration: this.computeReloadTime(def.reloadTime),
       fireCooldown: 0,
       shotCounter: 0,
+      angryReloadTriggered: false,
     };
   }
 
@@ -411,6 +425,12 @@ export class GameSim {
       if (this.projectiles[i]!.owner !== 'player') this.projectiles[i]!.dead = true;
     }
     this.compactProjectiles();
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      if (this.shockwavePool.length < MAX_SHOCKWAVE_POOL) {
+        this.shockwavePool.push(this.shockwaves[i]!);
+      }
+    }
+    this.shockwaves.length = 0;
     this.hazards = [];
     this.fallingWeights = [];
     this.enemies = [];
@@ -483,8 +503,18 @@ export class GameSim {
     }
   }
 
+  public clearEvents(): void {
+    this.events.length = 0;
+  }
+
+  public takeEvents(): SimEvent[] {
+    const out = this.events.slice();
+    this.events.length = 0;
+    return out;
+  }
+
   public step(dt: number, input: InputFrame): SimEvent[] {
-    this.events = [];
+    this.events.length = 0;
     if (this.phase === 'game_over' || this.phase === 'victory') {
       return this.events;
     }
@@ -727,7 +757,15 @@ export class GameSim {
       sw.life -= dt;
       const t = 1 - clamp(sw.life / sw.maxLife, 0, 1);
       sw.radius = sw.maxRadius * (1 - Math.pow(1 - t, 3));
-      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+      if (sw.life <= 0) {
+        if (this.shockwavePool.length < MAX_SHOCKWAVE_POOL) {
+          this.shockwavePool.push(sw);
+        }
+        const last = this.shockwaves.pop()!;
+        if (i < this.shockwaves.length) {
+          this.shockwaves[i] = last;
+        }
+      }
     }
   }
 
@@ -802,7 +840,7 @@ export class GameSim {
       p.deathClockTimer = Math.max(0, p.deathClockTimer - dt);
       p.hp = Math.max(0, p.maxHp * (p.deathClockTimer / 30));
       if (p.deathClockTimer <= 0) {
-        this.triggerPlayerDeath('grunt', false);
+        this.triggerPlayerDeath('self', false);
         return;
       }
     }
@@ -884,7 +922,7 @@ export class GameSim {
           p.hp = Math.max(0, p.hp - 5);
           p.hitFlash = 0.2;
           if (p.hp <= 0) {
-            this.triggerPlayerDeath('grunt', false);
+            this.triggerPlayerDeath('self', false);
             return;
           }
         }
@@ -1153,7 +1191,7 @@ export class GameSim {
           if (dodgeChance <= 0 || !this.rng.chance(dodgeChance)) {
             if (this.perkLevel('highlander') > 0) {
               if (this.rng.chance(0.1)) {
-                this.triggerPlayerDeath('grunt', true);
+                this.triggerPlayerDeath('self', false);
               }
             } else {
               const hpCost =
@@ -1162,7 +1200,7 @@ export class GameSim {
                 Math.pow(0.82, this.perkLevel('thick_skinned'));
               p.hp = Math.max(0, p.hp - hpCost);
               if (p.hp <= 0) {
-                this.triggerPlayerDeath('grunt', true);
+                this.triggerPlayerDeath('self', false);
               }
             }
           }
@@ -1340,15 +1378,8 @@ export class GameSim {
       this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, def.color, def.knockback);
     } else if (def.special === 'multi_plasma') {
       // Fixed 5-bolt fan: 3 heavy plasma bolts (0, ±0.28 rad) + 2 fast outer bolts (±0.50 rad)
-      const fan: Array<{ off: number; dmgMult: number; spd: number; size: number; color: string }> = [
-        { off: 0, dmgMult: 1, spd: 640, size: 5.5, color: def.color },
-        { off: -0.28, dmgMult: 1, spd: 640, size: 5.5, color: def.color },
-        { off: 0.28, dmgMult: 1, spd: 640, size: 5.5, color: def.color },
-        { off: -0.5, dmgMult: 0.55, spd: 760, size: 4, color: '#69c8ff' },
-        { off: 0.5, dmgMult: 0.55, spd: 760, size: 4, color: '#69c8ff' },
-      ];
-      for (let i = 0; i < fan.length; i++) {
-        const bolt = fan[i]!;
+      for (let i = 0; i < MULTI_PLASMA_FAN.length; i++) {
+        const bolt = MULTI_PLASMA_FAN[i]!;
         const angle = p.aimAngle + bolt.off;
         const speed = bolt.spd * projSpeedMult;
         this.spawnProjectile({
@@ -1367,7 +1398,7 @@ export class GameSim {
           bounces: extraBounce,
           knockback: def.knockback,
           hitIds: [],
-          color: p.fireBulletsTimer > 0 ? '#ff6a1a' : bolt.color,
+          color: p.fireBulletsTimer > 0 ? '#ff6a1a' : (bolt.color ?? def.color),
           size: bolt.size,
         });
       }
@@ -1496,7 +1527,7 @@ export class GameSim {
 
         // Llamatron Three-Way temporary powerup overlay (adds 2 flanking bolts per shot)
         if (p.threeWayTimer > 0 && i === 0) {
-          for (const side of [-1, 1] as const) {
+          for (let side = -1; side <= 1; side += 2) {
             const sideA = p.aimAngle + side * 0.22;
             const sideSpd = isMortar ? speed : def.projectileSpeed * projSpeedMult;
             this.spawnProjectile({
@@ -1752,6 +1783,23 @@ export class GameSim {
     }
   }
 
+  private acquireAoeScratch(): EnemyState[] {
+    const idx = this.aoeQueryDepth++;
+    let buf = this.aoeQueryStack[idx];
+    if (!buf) {
+      buf = [];
+      this.aoeQueryStack[idx] = buf;
+    } else {
+      buf.length = 0;
+    }
+    return buf;
+  }
+
+  private releaseAoeScratch(buf: EnemyState[]): void {
+    buf.length = 0;
+    if (this.aoeQueryDepth > 0) this.aoeQueryDepth--;
+  }
+
   private queryEnemiesInCircle(
     cx: number,
     cy: number,
@@ -1946,16 +1994,30 @@ export class GameSim {
     color: string,
     emp = false
   ): void {
-    this.shockwaves.push({
-      x,
-      y,
-      radius: 4,
-      maxRadius,
-      strength,
-      color,
-      life: emp ? 0.45 : 0.34,
-      maxLife: emp ? 0.45 : 0.34,
-    });
+    const maxLife = emp ? 0.45 : 0.34;
+    const pooled = this.shockwavePool.pop();
+    if (pooled) {
+      pooled.x = x;
+      pooled.y = y;
+      pooled.radius = 4;
+      pooled.maxRadius = maxRadius;
+      pooled.strength = strength;
+      pooled.color = color;
+      pooled.life = maxLife;
+      pooled.maxLife = maxLife;
+      this.shockwaves.push(pooled);
+    } else {
+      this.shockwaves.push({
+        x,
+        y,
+        radius: 4,
+        maxRadius,
+        strength,
+        color,
+        life: maxLife,
+        maxLife,
+      });
+    }
     this.emit({ type: 'shockwave', x, y, maxRadius, strength, color, emp });
 
     if (emp) {
@@ -2376,15 +2438,20 @@ export class GameSim {
       if (p.radioactiveTimer <= 0) {
         p.radioactiveTimer = 0.33;
         const radius = 95;
-        const nearby = [...this.queryEnemiesInCircle(p.x, p.y, radius + 48, this.projQueryScratch)];
-        for (let i = 0; i < nearby.length; i++) {
-          const e = nearby[i]!;
-          if (e.hp <= 0) continue;
-          const d = Math.hypot(e.x - p.x, e.y - p.y);
-          if (d <= radius + e.radius) {
-            const dmg = Math.max(3, (radius - d) * 0.18) * radLvl;
-            this.damageEnemy(e, dmg, 'poison', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(p.x, p.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const e = nearby[i]!;
+            if (e.hp <= 0) continue;
+            const d = Math.hypot(e.x - p.x, e.y - p.y);
+            if (d <= radius + e.radius) {
+              const dmg = Math.max(3, (radius - d) * 0.18) * radLvl;
+              this.damageEnemy(e, dmg, 'poison', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
       }
     }
@@ -2705,13 +2772,18 @@ export class GameSim {
         this.spawnShockwave(w.x, w.y, 95, 0.045, '#facc15', false);
         this.emit({ type: 'weight_slam', x: w.x, y: w.y, radius: w.radius });
 
-        // Snapshot nearby enemies with a fresh scratch array before calling damageEnemy
-        const victims = [...this.queryEnemiesInCircle(w.x, w.y, w.radius + 52, [])];
-        for (let v = 0; v < victims.length; v++) {
-          const e = victims[v]!;
-          if (e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) <= w.radius + e.radius) {
-            this.damageEnemy(e, 340, 'bullet', 0, 0, false);
+        // Snapshot nearby enemies with a re-entrant scratch buffer before calling damageEnemy
+        const victims = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(w.x, w.y, w.radius + 52, victims);
+          for (let v = 0; v < victims.length; v++) {
+            const e = victims[v]!;
+            if (e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) <= w.radius + e.radius) {
+              this.damageEnemy(e, 340, 'bullet', 0, 0, false);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(victims);
         }
 
         if (Math.hypot(this.player.x - w.x, this.player.y - w.y) <= w.radius + this.player.radius) {
@@ -2759,6 +2831,14 @@ export class GameSim {
   private updateProjectiles(dt: number): void {
     const p = this.player;
     const count = this.projectiles.length;
+    // Collect live enemy cruise missiles once per step so player projectiles avoid O(P^2) scans
+    this.cruiseMissileScratch.length = 0;
+    for (let i = 0; i < count; i++) {
+      const pr = this.projectiles[i]!;
+      if (!pr.dead && pr.owner === 'enemy' && pr.isCruiseMissile) {
+        this.cruiseMissileScratch.push(pr);
+      }
+    }
     for (let i = 0; i < count; i++) {
       const pr = this.projectiles[i]!;
       if (pr.dead) continue;
@@ -2905,20 +2985,22 @@ export class GameSim {
 
       // Player projectiles can shoot down Brain Cruise Missiles for +50 score
       let shotMissile = false;
-      for (let m = 0; m < count; m++) {
-        const cm = this.projectiles[m]!;
-        if (cm.dead || cm.owner !== 'enemy' || !cm.isCruiseMissile) continue;
-        const hitR = pr.radius + cm.radius + 6;
-        if (distSq(pr.x, pr.y, cm.x, cm.y) <= hitR * hitR) {
-          cm.dead = true;
-          p.score += 50;
-          this.spawnShockwave(cm.x, cm.y, 26, 0.015, '#ff2a6d', false);
-          if (pr.pierce > 0) {
-            pr.pierce--;
-          } else {
-            pr.dead = true;
-            shotMissile = true;
-            break;
+      if (this.cruiseMissileScratch.length > 0) {
+        for (let m = 0; m < this.cruiseMissileScratch.length; m++) {
+          const cm = this.cruiseMissileScratch[m]!;
+          if (cm.dead) continue;
+          const hitR = pr.radius + cm.radius + 6;
+          if (distSq(pr.x, pr.y, cm.x, cm.y) <= hitR * hitR) {
+            cm.dead = true;
+            p.score += 50;
+            this.spawnShockwave(cm.x, cm.y, 26, 0.015, '#ff2a6d', false);
+            if (pr.pierce > 0) {
+              pr.pierce--;
+            } else {
+              pr.dead = true;
+              shotMissile = true;
+              break;
+            }
           }
         }
       }
@@ -2995,7 +3077,7 @@ export class GameSim {
           if (pr.splitGen !== undefined && pr.splitGen < 2) {
             const baseA = Math.atan2(pr.vy, pr.vx);
             const spd = Math.hypot(pr.vx, pr.vy) || 640;
-            for (const sgn of [-1, 1] as const) {
+            for (let sgn = -1; sgn <= 1; sgn += 2) {
               const na = baseA + sgn * 0.49; // ±28°
               this.spawnProjectile({
                 owner: 'player',
@@ -3083,16 +3165,21 @@ export class GameSim {
         }
       }
     }
-    const nearby = [...this.queryEnemiesInCircle(x, y, radius + 48, [])];
-    for (let i = 0; i < nearby.length; i++) {
-      const other = nearby[i]!;
-      if (other.hp <= 0) continue;
-      if (distSq(x, y, other.x, other.y) <= r2 + other.radius * other.radius) {
-        if (canBeEmpStunned(other.tags)) {
-          other.empStunTimer = Math.max(other.empStunTimer, 0.7);
+    const nearby = this.acquireAoeScratch();
+    try {
+      this.queryEnemiesInCircle(x, y, radius + 48, nearby);
+      for (let i = 0; i < nearby.length; i++) {
+        const other = nearby[i]!;
+        if (other.hp <= 0) continue;
+        if (distSq(x, y, other.x, other.y) <= r2 + other.radius * other.radius) {
+          if (canBeEmpStunned(other.tags)) {
+            other.empStunTimer = Math.max(other.empStunTimer, 0.7);
+          }
+          this.damageEnemy(other, splashDmg, 'emp', 0, 0, true);
         }
-        this.damageEnemy(other, splashDmg, 'emp', 0, 0, true);
       }
+    } finally {
+      this.releaseAoeScratch(nearby);
     }
   }
 
@@ -3101,18 +3188,23 @@ export class GameSim {
     let count = 0;
     const maxZaps = 2 + this.perkLevel('high_voltage');
     const color = DAMAGE_TYPE_DEFS.lightning.color;
-    const targets = [...this.queryEnemiesInCircle(pr.x, pr.y, 155 + 48, [])];
-    for (let i = 0; i < targets.length; i++) {
-      const e = targets[i]!;
-      if (count >= maxZaps) break;
-      if (e.hp <= 0) continue;
-      if (distSq(pr.x, pr.y, e.x, e.y) <= r2) {
-        const pts = this.buildArcPoints(pr.x, pr.y, e.x, e.y, 4);
-        this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.14, maxLife: 0.14 });
-        this.emit({ type: 'lightning', points: pts, color });
-        this.damageEnemy(e, pr.damage * (1 + this.perkLevel('high_voltage') * 0.2), 'lightning', 0, 0);
-        count++;
+    const targets = this.acquireAoeScratch();
+    try {
+      this.queryEnemiesInCircle(pr.x, pr.y, 155 + 48, targets);
+      for (let i = 0; i < targets.length; i++) {
+        const e = targets[i]!;
+        if (count >= maxZaps) break;
+        if (e.hp <= 0) continue;
+        if (distSq(pr.x, pr.y, e.x, e.y) <= r2) {
+          const pts = this.buildArcPoints(pr.x, pr.y, e.x, e.y, 4);
+          this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.14, maxLife: 0.14 });
+          this.emit({ type: 'lightning', points: pts, color });
+          this.damageEnemy(e, pr.damage * (1 + this.perkLevel('high_voltage') * 0.2), 'lightning', 0, 0);
+          count++;
+        }
       }
+    } finally {
+      this.releaseAoeScratch(targets);
     }
   }
 
@@ -3142,20 +3234,25 @@ export class GameSim {
     this.spawnShockwave(pr.x, pr.y, r, pr.isConcussion ? 0.055 : 0.032, pr.color, pr.damageType === 'emp');
     this.emit({ type: 'explosion', x: pr.x, y: pr.y, radius: r, damageType: pr.damageType });
     const kbPower = pr.isConcussion ? 340 : pr.damageType === 'explosion' ? 220 : 150;
-    const victims = [...this.queryEnemiesInCircle(pr.x, pr.y, r + 52, [])];
+    const victims = this.acquireAoeScratch();
     const r2 = r * r;
-    for (let i = 0; i < victims.length; i++) {
-      const e = victims[i]!;
-      if (e.hp <= 0) continue;
-      if (distSq(pr.x, pr.y, e.x, e.y) <= r2 + e.radius * e.radius) {
-        const dx = e.x - pr.x;
-        const dy = e.y - pr.y;
-        const d = Math.hypot(dx, dy) || 1;
-        if (pr.isConcussion) {
-          e.slowTimer = Math.max(e.slowTimer, 0.65);
+    try {
+      this.queryEnemiesInCircle(pr.x, pr.y, r + 52, victims);
+      for (let i = 0; i < victims.length; i++) {
+        const e = victims[i]!;
+        if (e.hp <= 0) continue;
+        if (distSq(pr.x, pr.y, e.x, e.y) <= r2 + e.radius * e.radius) {
+          const dx = e.x - pr.x;
+          const dy = e.y - pr.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (pr.isConcussion) {
+            e.slowTimer = Math.max(e.slowTimer, 0.65);
+          }
+          this.damageEnemy(e, pr.damage, pr.damageType, (dx / d) * kbPower, (dy / d) * kbPower);
         }
-        this.damageEnemy(e, pr.damage, pr.damageType, (dx / d) * kbPower, (dy / d) * kbPower);
       }
+    } finally {
+      this.releaseAoeScratch(victims);
     }
     if (pr.clusterCount && pr.clusterCount > 0) {
       const n = pr.clusterCount;
@@ -3406,11 +3503,13 @@ export class GameSim {
         isCrit,
         targetType: e.type,
         resisted: resisted || undefined,
+        dirX: kbX,
+        dirY: kbY,
       });
     }
 
     if (e.hp <= 0) {
-      this.killEnemy(e, damageType);
+      this.killEnemy(e, damageType, kbX, kbY);
     } else if (
       e.type === 'mandelbrot' &&
       !isDot &&
@@ -3469,12 +3568,17 @@ export class GameSim {
         this.spawnShockwave(e.x, e.y, radius, 0.035, def.color, false);
         this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
-            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+              this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3483,12 +3587,17 @@ export class GameSim {
         this.spawnShockwave(e.x, e.y, radius, 0.03, def.color, false);
         this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'fire' });
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
-            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+              this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         this.spawnHazard('fire', e.x, e.y, 44 * catalystScale, 2.0, 20, 'player');
         break;
@@ -3497,13 +3606,18 @@ export class GameSim {
         const radius = 64 * catalystScale;
         this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
-            other.slowTimer = Math.max(other.slowTimer, 1.2);
-            this.damageEnemy(other, aoeDmg, 'timeslow', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+              other.slowTimer = Math.max(other.slowTimer, 1.2);
+              this.damageEnemy(other, aoeDmg, 'timeslow', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3513,18 +3627,23 @@ export class GameSim {
         const maxArcs = 2 + catalyst * 2;
         this.spawnShockwave(e.x, e.y, 70 * catalystScale, 0.026, def.color, false);
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        let arcs = 0;
-        for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
-          const other = nearby[i]!;
-          if (other.id === e.id || other.hp <= 0) continue;
-          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-            const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 5);
-            this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.2, maxLife: 0.2 });
-            this.emit({ type: 'lightning', points: pts, color: def.color });
-            this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
-            arcs++;
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          let arcs = 0;
+          for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
+            const other = nearby[i]!;
+            if (other.id === e.id || other.hp <= 0) continue;
+            if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+              const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 5);
+              this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.2, maxLife: 0.2 });
+              this.emit({ type: 'lightning', points: pts, color: def.color });
+              this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
+              arcs++;
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3533,17 +3652,22 @@ export class GameSim {
         const radius = 85 * catalystScale;
         this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp <= 0) continue;
-          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-            if (canBePoisoned(other.tags)) {
-              other.poisonTimer = Math.max(other.poisonTimer, 3.5);
-              other.poisonStacks = Math.min(5, other.poisonStacks + 1 + catalyst);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp <= 0) continue;
+            if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+              if (canBePoisoned(other.tags)) {
+                other.poisonTimer = Math.max(other.poisonTimer, 3.5);
+                other.poisonStacks = Math.min(5, other.poisonStacks + 1 + catalyst);
+              }
+              this.damageEnemy(other, aoeDmg, 'poison', 0, 0, true);
             }
-            this.damageEnemy(other, aoeDmg, 'poison', 0, 0, true);
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3559,13 +3683,18 @@ export class GameSim {
         const radius = 58 * catalystScale;
         this.spawnShockwave(e.x, e.y, radius, 0.022, def.color, false);
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp <= 0) continue;
-          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-            this.damageEnemy(other, aoeDmg, 'acid', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp <= 0) continue;
+            if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+              this.damageEnemy(other, aoeDmg, 'acid', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3575,18 +3704,23 @@ export class GameSim {
         const maxArcs = 2 + catalyst;
         this.spawnShockwave(e.x, e.y, radius, 0.024, def.color, false);
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        let arcs = 0;
-        for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
-          const other = nearby[i]!;
-          if (other.id === e.id || other.hp <= 0) continue;
-          if (distSq(e.x, e.y, other.x, other.y) <= r2) {
-            const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 4);
-            this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.18, maxLife: 0.18 });
-            this.emit({ type: 'lightning', points: pts, color: def.color });
-            this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
-            arcs++;
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          let arcs = 0;
+          for (let i = 0; i < nearby.length && arcs < maxArcs; i++) {
+            const other = nearby[i]!;
+            if (other.id === e.id || other.hp <= 0) continue;
+            if (distSq(e.x, e.y, other.x, other.y) <= r2) {
+              const pts = this.buildArcPoints(e.x, e.y, other.x, other.y, 4);
+              this.lightningArcs.push({ id: this.nextId++, points: pts, color: def.color, life: 0.18, maxLife: 0.18 });
+              this.emit({ type: 'lightning', points: pts, color: def.color });
+              this.damageEnemy(other, aoeDmg, 'lightning', 0, 0, true);
+              arcs++;
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         break;
       }
@@ -3627,12 +3761,17 @@ export class GameSim {
         this.spawnShockwave(e.x, e.y, radius, 0.048, def.color, false);
         this.emit({ type: 'explosion', x: e.x, y: e.y, radius, damageType: 'explosion' });
         const r2 = radius * radius;
-        const nearby = [...this.queryEnemiesInCircle(e.x, e.y, radius + 48, [])];
-        for (let i = 0; i < nearby.length; i++) {
-          const other = nearby[i]!;
-          if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
-            this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+        const nearby = this.acquireAoeScratch();
+        try {
+          this.queryEnemiesInCircle(e.x, e.y, radius + 48, nearby);
+          for (let i = 0; i < nearby.length; i++) {
+            const other = nearby[i]!;
+            if (other.hp > 0 && distSq(e.x, e.y, other.x, other.y) <= r2) {
+              this.damageEnemy(other, aoeDmg, 'fire', 0, 0, true);
+            }
           }
+        } finally {
+          this.releaseAoeScratch(nearby);
         }
         this.spawnHazard('fire', e.x, e.y, 64 * catalystScale, 2.8, 22, 'player');
         break;
@@ -3642,7 +3781,7 @@ export class GameSim {
     }
   }
 
-  private killEnemy(e: EnemyState, damageType: DamageType): void {
+  private killEnemy(e: EnemyState, damageType: DamageType, dirX = 0, dirY = 0): void {
     const idx = this.enemies.indexOf(e);
     if (idx < 0) return;
     e.hp = 0;
@@ -3686,6 +3825,8 @@ export class GameSim {
       damageType,
       isBoss,
       radius: e.radius,
+      dirX,
+      dirY,
     });
 
     if (isBoss) {
@@ -4792,13 +4933,18 @@ export class GameSim {
     this.spawnShockwave(pk.x, pk.y, radius, 0.045, def.color, def.damageType === 'emp');
     this.emit({ type: 'explosion', x: pk.x, y: pk.y, radius, damageType: def.damageType });
     const r2 = radius * radius;
-    const nearby = this.queryEnemiesInCircle(pk.x, pk.y, radius + 48, []);
-    for (let i = 0; i < nearby.length; i++) {
-      const e = nearby[i]!;
-      if (e.hp <= 0) continue;
-      if (distSq(pk.x, pk.y, e.x, e.y) <= r2 + e.radius * e.radius) {
-        this.damageEnemy(e, dmg, def.damageType, 0, 0);
+    const nearby = this.acquireAoeScratch();
+    try {
+      this.queryEnemiesInCircle(pk.x, pk.y, radius + 48, nearby);
+      for (let i = 0; i < nearby.length; i++) {
+        const e = nearby[i]!;
+        if (e.hp <= 0) continue;
+        if (distSq(pk.x, pk.y, e.x, e.y) <= r2 + e.radius * e.radius) {
+          this.damageEnemy(e, dmg, def.damageType, 0, 0);
+        }
       }
+    } finally {
+      this.releaseAoeScratch(nearby);
     }
     if (def.damageType === 'fire' || def.damageType === 'acid' || def.damageType === 'poison' || def.damageType === 'timeslow') {
       this.spawnHazard(def.damageType, pk.x, pk.y, radius * 0.65, 4.0, 28, 'player');
@@ -5076,7 +5222,7 @@ export class GameSim {
       p.pendingPerks = Math.max(0, p.pendingPerks - 1);
       p.perkChoices = [];
       this.emit({ type: 'perk_pick', perkId });
-      this.triggerPlayerDeath('grunt', false);
+      this.triggerPlayerDeath('self', false);
       return true;
     } else if (perkId === 'fatal_lottery') {
       if (this.rng.chance(0.5)) {
@@ -5087,7 +5233,7 @@ export class GameSim {
         p.pendingPerks = Math.max(0, p.pendingPerks - 1);
         p.perkChoices = [];
         this.emit({ type: 'perk_pick', perkId });
-        this.triggerPlayerDeath('grunt', false);
+        this.triggerPlayerDeath('self', false);
         return true;
       }
     } else if (perkId === 'random_weapon') {
@@ -5149,8 +5295,8 @@ export class GameSim {
     } else if (perkId === 'death_clock') {
       p.hp = p.maxHp;
       p.deathClockTimer = 30;
-      delete p.perks.regeneration;
-      delete p.perks.greater_regeneration;
+      p.perks.regeneration = 0;
+      p.perks.greater_regeneration = 0;
       this.emit({ type: 'pickup', x: p.x, y: p.y, kind: 'powerup', label: 'DEATH CLOCK: 30s', color: '#ff006e' });
     }
 

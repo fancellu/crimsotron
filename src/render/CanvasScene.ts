@@ -63,6 +63,7 @@ const MAX_PARTICLES = 260;
 const MAX_TEXTS = 40;
 const MAX_LIGHTS = 16;
 const MAX_SHOCKWAVES = 8;
+const FLOYD_RAINBOW = ['#ff2a6d', '#ff6a1a', '#ffe875', '#4ade80', '#22f3ff', '#c084fc'] as const;
 
 /**
  * Renders the game world at crisp retro pixel resolution onto dual offscreen canvases:
@@ -109,6 +110,8 @@ export class CanvasScene {
   public hitstopTimer = 0;
   private hitstopCooldown = 0;
   public playerAvatar: PlayerAvatar = 'soldier';
+  /** Blood quantity multiplier: 1 normally, more with the Bloody Mess perk (synced each render). */
+  private goreScale = 1;
   private chromaStrobeTimer = 0;
 
   public triggerChromaStrobe(duration: number): void {
@@ -266,13 +269,17 @@ export class CanvasScene {
           }
           const col = DAMAGE_TYPE_DEFS[ev.damageType].color;
           this.spawnBurst(ev.x, ev.y, ev.isDot ? 1 : 3, col, ev.isDot ? 65 : 110, ev.isDot ? 0.16 : 0.2, ev.isCrit);
-          if (!ev.isDot) {
-            const tags = ENEMY_DEFS[ev.targetType].tags;
-            if (tags.includes('bio')) {
-              this.spawnBurst(ev.x, ev.y, 2, '#4ade80', 80, 0.18, false);
-            } else if (tags.includes('robot')) {
-              this.spawnBurst(ev.x, ev.y, 2, '#e2e8f0', 115, 0.14, true);
+          const tags = ENEMY_DEFS[ev.targetType].tags;
+          if (tags.includes('bio')) {
+            // Crimsonland blood: red spray on every direct hit, drips on the floor; DoT bleeds occasionally
+            if (!ev.isDot) {
+              this.spawnBurst(ev.x, ev.y, 3, '#c1121f', 90, 0.22, false);
+              this.terrain.stampBloodDrip(ev.x, ev.y, ev.dirX ?? 0, ev.dirY ?? 0, this.goreScale);
+            } else if (Math.random() < 0.35 * this.goreScale) {
+              this.terrain.stampBloodDrip(ev.x, ev.y, 0, 0, 0.5);
             }
+          } else if (!ev.isDot && tags.includes('robot')) {
+            this.spawnBurst(ev.x, ev.y, 2, '#e2e8f0', 115, 0.14, true);
           }
           if (ev.isCrit || ev.amount >= 30) {
             this.pushText(
@@ -288,7 +295,19 @@ export class CanvasScene {
           break;
         }
         case 'kill': {
-          this.terrain.stampKillDecal(ev.x, ev.y, ev.enemyType, ev.radius, ev.damageType);
+          this.terrain.stampKillDecal(
+            ev.x,
+            ev.y,
+            ev.enemyType,
+            ev.radius,
+            ev.damageType,
+            ev.dirX ?? 0,
+            ev.dirY ?? 0,
+            this.goreScale
+          );
+          if (ENEMY_DEFS[ev.enemyType].tags.includes('bio')) {
+            this.spawnBurst(ev.x, ev.y, Math.round((ev.isBoss ? 30 : 10) * this.goreScale), '#9d0208', 150, 0.4, false);
+          }
           const col = DAMAGE_TYPE_DEFS[ev.damageType].color;
           this.spawnBurst(ev.x, ev.y, ev.isBoss ? 48 : 12, col, ev.isBoss ? 260 : 145, ev.isBoss ? 0.75 : 0.38, true);
           this.spawnBurst(ev.x, ev.y, ev.isBoss ? 24 : 6, '#f8fafc', 120, 0.26, false);
@@ -562,6 +581,7 @@ export class CanvasScene {
     shockwaves: ShockwaveUniform[];
     shockwaveCount: number;
   } {
+    this.goreScale = 1 + (sim.player.perks.bloody_mess ?? 0) * 0.75;
     const sCtx = this.sCtx;
     const eCtx = this.eCtx;
     const w = this.viewW;
@@ -679,7 +699,6 @@ export class CanvasScene {
         const sp = this.sprites.powerups[pk.powerupId];
         const sz = 14;
         sCtx.drawImage(sp.canvas, px - sz / 2, py - sz / 2, sz, sz);
-        const rainbow = ['#ff2a6d', '#ff6a1a', '#ffe875', '#4ade80', '#22f3ff', '#c084fc'];
         eCtx.fillStyle =
           pk.powerupId === 'medkit'
             ? '#4ade80'
@@ -688,7 +707,7 @@ export class CanvasScene {
               : pk.powerupId === 'love_potion'
                 ? '#ff79c6'
                 : pk.powerupId === 'floyd_prism'
-                  ? rainbow[Math.floor(sim.time * 12) % rainbow.length]!
+                  ? FLOYD_RAINBOW[Math.floor(sim.time * 12) % FLOYD_RAINBOW.length]!
                   : '#ffe875';
         eCtx.globalAlpha = 0.45;
         eCtx.beginPath();
@@ -1450,12 +1469,30 @@ export class CanvasScene {
       eCtx.arc(px, py, pr, 0, Math.PI * 2);
       eCtx.stroke();
 
+      const effStrength = sw.strength * fade;
       if (this.shockwaveCount < MAX_SHOCKWAVES) {
         const slot = this.shockwavesPool[this.shockwaveCount++]!;
         slot.uvX = (sw.x - originX) / (w / scale);
         slot.uvY = 1 - (sw.y - originY) / (h / scale);
         slot.radius = sw.radius / (h / scale);
-        slot.strength = sw.strength * fade;
+        slot.strength = effStrength;
+      } else {
+        let minIdx = 0;
+        let minStrength = this.shockwavesPool[0]!.strength;
+        for (let k = 1; k < MAX_SHOCKWAVES; k++) {
+          const s = this.shockwavesPool[k]!.strength;
+          if (s < minStrength) {
+            minStrength = s;
+            minIdx = k;
+          }
+        }
+        if (effStrength > minStrength) {
+          const slot = this.shockwavesPool[minIdx]!;
+          slot.uvX = (sw.x - originX) / (w / scale);
+          slot.uvY = 1 - (sw.y - originY) / (h / scale);
+          slot.radius = sw.radius / (h / scale);
+          slot.strength = effStrength;
+        }
       }
     }
     eCtx.globalAlpha = 1;

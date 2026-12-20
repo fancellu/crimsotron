@@ -52,7 +52,7 @@ export type EnemyId =
   | 'boss_overseer'
   | 'boss_omegatron';
 
-export type DamageSource = EnemyId | 'weight16';
+export type DamageSource = EnemyId | 'weight16' | 'self';
 
 export type WeaponId =
   | 'pulse_pistol'
@@ -259,7 +259,7 @@ export interface WeaponSlotState {
   reloadDuration: number;
   fireCooldown: number;
   shotCounter: number;
-  angryReloadTriggered?: boolean;
+  angryReloadTriggered: boolean;
 }
 
 export interface PlayerState {
@@ -591,8 +591,8 @@ export interface RunTelemetry {
 
 export type SimEvent =
   | { type: 'fire'; x: number; y: number; angle: number; weaponId: WeaponId; damageType: DamageType }
-  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId; isDot?: boolean; resisted?: boolean }
-  | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number }
+  | { type: 'hit'; x: number; y: number; amount: number; damageType: DamageType; isCrit: boolean; targetType: EnemyId; isDot?: boolean; resisted?: boolean; dirX?: number; dirY?: number }
+  | { type: 'kill'; x: number; y: number; enemyType: EnemyId; damageType: DamageType; isBoss: boolean; radius: number; dirX?: number; dirY?: number }
   | { type: 'shatter'; x: number; y: number }
   | { type: 'energizer_eat'; x: number; y: number; points: number }
   | { type: 'shrink_pop'; x: number; y: number }

@@ -1066,7 +1066,7 @@ describe('GameSim core mechanics', () => {
     dcSim.player.pendingPerks = 1;
     dcSim.applyPerkChoice(0);
     expect(dcSim.player.deathClockTimer).toBe(30);
-    expect(dcSim.player.perks.regeneration).toBeUndefined();
+    expect(dcSim.player.perks.regeneration).toBe(0);
     dcSim.player.invulnTimer = 0;
     const hitter = dcSim.spawnEnemy('grunt', 'any', dcSim.player.x + 4, dcSim.player.y);
     hitter.damage = 50;
@@ -1988,5 +1988,119 @@ describe('GameSim core mechanics', () => {
     // Contrast: EMP DOES stun robots
     bSim.damageEnemy(robotHulk, 50, 'emp', 0, 0);
     expect(robotHulk.empStunTimer).toBeGreaterThan(0);
+  });
+
+  it('drains UI perk events and attributes Grim Deal / Death Clock deaths to self (#16, #17, #20, #21)', () => {
+    // 1. Grim Deal applied through UI path (applyPerkChoice + takeEvents)
+    const gSim = new GameSim({ seed: 9101 });
+    gSim.clearEvents();
+    gSim.player.pendingPerks = 1;
+    gSim.player.perkChoices = ['grim_deal'];
+    gSim.phase = 'awaiting_perk';
+    expect(gSim.applyPerkChoice(0)).toBe(true);
+    expect(gSim.phase).toBe('game_over');
+    const gEvs = gSim.takeEvents();
+    expect(gEvs.some((ev) => ev.type === 'perk_pick' && ev.perkId === 'grim_deal')).toBe(true);
+    expect(gEvs.some((ev) => ev.type === 'game_over')).toBe(true);
+    expect(gSim.takeEvents()).toHaveLength(0);
+    expect(gSim.telemetry.levels[0]?.killedBy).toBe('self');
+
+    // 2. Breathing Room applied through UI path emits kill & pickup events
+    const bSim = new GameSim({ seed: 9102 });
+    bSim.clearEvents();
+    bSim.enemies = [];
+    bSim.spawnEnemy('grunt', 'any', bSim.player.x + 120, bSim.player.y);
+    bSim.spawnEnemy('swarmer', 'any', bSim.player.x - 120, bSim.player.y);
+    bSim.player.pendingPerks = 1;
+    bSim.player.perkChoices = ['breathing_room'];
+    bSim.phase = 'awaiting_perk';
+    expect(bSim.applyPerkChoice(0)).toBe(true);
+    const bEvs = bSim.takeEvents();
+    expect(bEvs.filter((ev) => ev.type === 'kill').length).toBe(2);
+    expect(bEvs.some((ev) => ev.type === 'pickup' && ev.label === 'BREATHING ROOM!')).toBe(true);
+
+    // 3. Death Clock zeroes regen perks instead of deleting them, and attributes expiry to self
+    const dSim = new GameSim({ seed: 9103 });
+    dSim.clearEvents();
+    dSim.player.perks.regeneration = 2;
+    dSim.player.perks.greater_regeneration = 1;
+    dSim.player.pendingPerks = 1;
+    dSim.player.perkChoices = ['death_clock'];
+    dSim.phase = 'awaiting_perk';
+    expect(dSim.applyPerkChoice(0)).toBe(true);
+    expect(dSim.player.perks.regeneration).toBe(0);
+    expect(dSim.player.perks.greater_regeneration).toBe(0);
+    expect('regeneration' in dSim.player.perks).toBe(true);
+    dSim.player.deathClockTimer = FIXED_DT * 0.5;
+    dSim.enemies = [];
+    dSim.spawns = [];
+    dSim.step(FIXED_DT, emptyInput());
+    expect(dSim.phase).toBe('game_over');
+    expect(dSim.telemetry.levels[0]?.killedBy).toBe('self');
+  });
+
+  it('shoots down enemy cruise missiles using the pre-collected scratch list (#18)', () => {
+    const sim = new GameSim({ seed: 9104 });
+    sim.enemies = [];
+    sim.spawns = [];
+    // Keep a distant stationary enemy so the sector doesn't clear on the same step
+    const anchor = sim.spawnEnemy('hulk', 'any', sim.player.x + 500, sim.player.y);
+    anchor.hp = 99999;
+    anchor.speed = 0;
+    sim.projectiles = [];
+    const startScore = sim.player.score;
+    const x = sim.player.x + 120;
+    const y = sim.player.y;
+    sim.projectiles.push(
+      {
+        id: 1,
+        owner: 'enemy',
+        enemySource: 'brain',
+        damageType: 'bullet',
+        isCruiseMissile: true,
+        x,
+        y,
+        prevX: x,
+        prevY: y,
+        vx: 0,
+        vy: 0,
+        radius: 6,
+        damage: 14,
+        life: 3,
+        maxLife: 3,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#ff2a6d',
+        size: 6,
+        dead: false,
+      },
+      {
+        id: 2,
+        owner: 'player',
+        damageType: 'bullet',
+        x: x - 4,
+        y,
+        prevX: x - 4,
+        prevY: y,
+        vx: 200,
+        vy: 0,
+        radius: 5,
+        damage: 20,
+        life: 2,
+        maxLife: 2,
+        pierce: 0,
+        bounces: 0,
+        knockback: 0,
+        hitIds: [],
+        color: '#ffe875',
+        size: 5,
+        dead: false,
+      }
+    );
+    sim.step(FIXED_DT, emptyInput());
+    expect(sim.player.score).toBe(startScore + 50);
+    expect(sim.projectiles.some((p) => p.isCruiseMissile && !p.dead)).toBe(false);
   });
 });

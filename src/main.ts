@@ -6,7 +6,7 @@ import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { getNextQuest, getQuestById } from './sim/data/quests';
 import { GameSim } from './sim/GameSim';
-import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode, type PlayerAvatar } from './sim/types';
+import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode, type PlayerAvatar, type SimEvent } from './sim/types';
 import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
@@ -118,6 +118,79 @@ function equipDemoLoadout(targetSim: GameSim, level: number): void {
   }
 }
 
+function dispatchSimEvents(events: readonly SimEvent[]): void {
+  if (events.length === 0) return;
+  renderer.scene.ingestEvents(events);
+  if (screen !== 'title') {
+    audio.handleEvents(events);
+  }
+  for (const ev of events) {
+    if (ev.type === 'wave_start' && screen !== 'title') {
+      hud.showBanner(`SECTOR ${ev.level}`, ev.name, 2.4, ev.isBoss);
+    } else if (ev.type === 'player_hurt' && screen !== 'title' && !botDemoActive) {
+      input.triggerRumble(ev.shielded ? 0.35 : 0.75, 130);
+    } else if (ev.type === 'shockwave' && ev.emp && screen !== 'title' && !botDemoActive) {
+      input.triggerRumble(0.45, 95);
+    }
+  }
+}
+
+function syncScreenToSimPhase(): void {
+  // Loop attract mode seamlessly when bot finishes/dies on title screen
+  if (screen === 'title' && (sim.phase === 'game_over' || sim.phase === 'victory')) {
+    const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+    sim = new GameSim({ seed, mode: 'campaign' });
+    sim.clearEvents();
+    demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
+    renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
+  } else if (screen !== 'title') {
+    if (sim.phase === 'awaiting_perk') {
+      screen = 'perk';
+      music.setPlaying(false);
+    } else if (sim.phase === 'victory') {
+      screen = 'victory';
+      music.setPlaying(false);
+      if (!botDemoActive) {
+        if (sim.mode === 'quest') {
+          const res = progression.recordQuestClear(
+            currentQuestId,
+            sim.telemetry.questFinalTime ?? sim.levelTime
+          );
+          hud.setQuestResult(res);
+          hud.setNewRecord(res.isNewBest);
+        } else {
+          const isNew = highScores.record({
+            mode: sim.mode,
+            score: sim.telemetry.score,
+            duration: sim.telemetry.duration,
+            level: sim.telemetry.maxLevel,
+            kills: sim.telemetry.kills,
+            rescues: sim.telemetry.rescues,
+          });
+          hud.setNewRecord(isNew);
+        }
+      }
+    } else if (sim.phase === 'game_over') {
+      screen = 'game_over';
+      music.setPlaying(false);
+      if (!botDemoActive && sim.mode !== 'quest') {
+        const isNew = highScores.record({
+          mode: sim.mode,
+          score: sim.telemetry.score,
+          duration: sim.telemetry.duration,
+          level: sim.telemetry.maxLevel,
+          kills: sim.telemetry.kills,
+          rescues: sim.telemetry.rescues,
+        });
+        hud.setNewRecord(isNew);
+      }
+    } else if (screen === 'perk' && sim.phase === 'playing') {
+      screen = 'playing';
+      music.setPlaying(true);
+    }
+  }
+}
+
 function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?: string): void {
   currentMode = mode;
   if (mode === 'quest' && questId) {
@@ -135,6 +208,7 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
     unlockedWeapons: withBot ? undefined : progression.getUnlockedWeapons(),
     unlockedPerks: withBot ? undefined : progression.getUnlockedPerks(),
   });
+  sim.clearEvents();
   if (withBot && mode !== 'quest') {
     equipDemoLoadout(sim, startLevel);
   }
@@ -332,16 +406,16 @@ const hud = new HudController({
   onSelectPerk: (idx) => {
     input.beginPostMenuGrace(0.22);
     sim.applyPerkChoice(idx);
-    if (sim.phase === 'playing') {
-      screen = 'playing';
-      music.setPlaying(true);
-    }
+    dispatchSimEvents(sim.takeEvents());
+    syncScreenToSimPhase();
   },
   onSelectWeaponSlot: (idx) => {
     input.queueWeaponSlot(idx);
   },
   onDropWeapon: () => {
-    sim.dropActiveWeapon();
+    if (sim.dropActiveWeapon()) {
+      dispatchSimEvents(sim.takeEvents());
+    }
   },
   onToggleTouch: () => {
     touchOverlay.setEnabled(!touchOverlay.isEnabled());
@@ -463,73 +537,9 @@ function frame(now: number): void {
         }
 
         const events = sim.step(FIXED_DT, frameInput);
-        renderer.scene.ingestEvents(events);
-        if (screen !== 'title') {
-          audio.handleEvents(events);
-        }
-
-        for (const ev of events) {
-          if (ev.type === 'wave_start' && screen !== 'title') {
-            hud.showBanner(`SECTOR ${ev.level}`, ev.name, 2.4, ev.isBoss);
-          } else if (ev.type === 'player_hurt' && screen !== 'title' && !botDemoActive) {
-            input.triggerRumble(ev.shielded ? 0.35 : 0.75, 130);
-          } else if (ev.type === 'shockwave' && ev.emp && screen !== 'title' && !botDemoActive) {
-            input.triggerRumble(0.45, 95);
-          }
-        }
-
-        // Loop attract mode seamlessly when bot finishes/dies on title screen
-        if (screen === 'title' && (sim.phase === 'game_over' || sim.phase === 'victory')) {
-          const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-          sim = new GameSim({ seed, mode: 'campaign' });
-          demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
-          renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
-        } else if (screen !== 'title') {
-          if (sim.phase === 'awaiting_perk') {
-            screen = 'perk';
-            music.setPlaying(false);
-          } else if (sim.phase === 'victory') {
-            screen = 'victory';
-            music.setPlaying(false);
-            if (!botDemoActive) {
-              if (sim.mode === 'quest') {
-                const res = progression.recordQuestClear(
-                  currentQuestId,
-                  sim.telemetry.questFinalTime ?? sim.levelTime
-                );
-                hud.setQuestResult(res);
-                hud.setNewRecord(res.isNewBest);
-              } else {
-                const isNew = highScores.record({
-                  mode: sim.mode,
-                  score: sim.telemetry.score,
-                  duration: sim.telemetry.duration,
-                  level: sim.telemetry.maxLevel,
-                  kills: sim.telemetry.kills,
-                  rescues: sim.telemetry.rescues,
-                });
-                hud.setNewRecord(isNew);
-              }
-            }
-          } else if (sim.phase === 'game_over') {
-            screen = 'game_over';
-            music.setPlaying(false);
-            if (!botDemoActive && sim.mode !== 'quest') {
-              const isNew = highScores.record({
-                mode: sim.mode,
-                score: sim.telemetry.score,
-                duration: sim.telemetry.duration,
-                level: sim.telemetry.maxLevel,
-                kills: sim.telemetry.kills,
-                rescues: sim.telemetry.rescues,
-              });
-              hud.setNewRecord(isNew);
-            }
-          } else if (screen === 'perk' && sim.phase === 'playing') {
-            screen = 'playing';
-            music.setPlaying(true);
-          }
-        }
+        dispatchSimEvents(events);
+        sim.clearEvents();
+        syncScreenToSimPhase();
       }
       renderer.scene.updateEffects(rawDt, sim);
     }
