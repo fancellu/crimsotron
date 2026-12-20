@@ -4,9 +4,19 @@ import { InputManager } from './input/InputManager';
 import { TouchOverlay } from './input/TouchOverlay';
 import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
+import { PERK_DEFS } from './sim/data/perks';
 import { getNextQuest, getQuestById } from './sim/data/quests';
+import { WEAPON_DEFS } from './sim/data/weapons';
 import { GameSim } from './sim/GameSim';
-import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode, type PlayerAvatar, type SimEvent } from './sim/types';
+import {
+  CAMPAIGN_LEVELS,
+  FIXED_DT,
+  type GameMode,
+  type PerkId,
+  type PlayerAvatar,
+  type SimEvent,
+  type WeaponId,
+} from './sim/types';
 import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
@@ -69,52 +79,83 @@ const paramBot = params.get('bot') === '1';
 const rawLevel = Number(params.get('level') ?? '0');
 const paramLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(CAMPAIGN_LEVELS, Math.floor(rawLevel)) : 1;
 const paramHoldPerk = params.get('holdPerk') === '1';
+const rawAvatar = params.get('avatar');
+if (rawAvatar === 'llama' || rawAvatar === 'soldier') {
+  playerAvatar = rawAvatar;
+  renderer.scene.playerAvatar = playerAvatar;
+}
+const rawCrt = params.get('crt');
+if (rawCrt === '0' || rawCrt === '1' || rawCrt === '2') {
+  renderer.crtMode = Number(rawCrt) as 0 | 1 | 2;
+}
+const paramWeapons: WeaponId[] = (params.get('weapons') ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s): s is WeaponId => s in WEAPON_DEFS)
+  .slice(0, 3);
+const paramPerks: PerkId[] = (params.get('perks') ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s): s is PerkId => s in PERK_DEFS);
 
 function equipDemoLoadout(targetSim: GameSim, level: number): void {
-  if (level <= 1) return;
   const p = targetSim.player;
-  if (level >= 18) {
-    p.slots[0] = targetSim.makeWeaponSlot('plasma_cannon');
-    p.slots[1] = targetSim.makeWeaponSlot('ion_shotgun');
-    p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
+  if (level > 1) {
+    if (level >= 18) {
+      p.slots[0] = targetSim.makeWeaponSlot('plasma_cannon');
+      p.slots[1] = targetSim.makeWeaponSlot('ion_shotgun');
+      p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
+      p.activeSlot = 0;
+      p.perks.elemental_catalyst = 1;
+      p.perks.regeneration = 1;
+      p.perks.high_voltage = 1;
+      p.perks.thick_skinned = 1;
+      p.maxHp = 165;
+      p.hp = 165;
+      p.shield = 60;
+      p.xpLevel = 18;
+    } else if (level >= 8) {
+      p.slots[0] = targetSim.makeWeaponSlot('napalm_launcher');
+      p.slots[1] = targetSim.makeWeaponSlot('helios_rail');
+      p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
+      p.activeSlot = 2;
+      p.perks.pyromaniac = 1;
+      p.perks.high_voltage = 1;
+      p.perks.trigger_happy = 1;
+      p.perks.thick_skinned = 1;
+      p.maxHp = 135;
+      p.hp = 135;
+      p.shield = 60;
+      p.xpLevel = 8;
+    } else if (level >= 4) {
+      p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
+      p.slots[1] = targetSim.makeWeaponSlot('arc_tesla');
+      p.slots[2] = targetSim.makeWeaponSlot('emp_disruptor');
+      p.activeSlot = 1;
+      p.perks.high_voltage = 1;
+      p.perks.emp_overcharge = 1;
+      p.perks.trigger_happy = 1;
+      p.xpLevel = 5;
+    } else {
+      p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
+      p.slots[1] = targetSim.makeWeaponSlot('acid_sprayer');
+      p.slots[2] = targetSim.makeWeaponSlot('dragonbreath');
+      p.activeSlot = 0;
+      p.perks.fast_loader = 1;
+      p.xpLevel = 3;
+    }
+  }
+  if (paramWeapons.length > 0) {
+    p.slots = [null, null, null];
+    for (let i = 0; i < paramWeapons.length; i++) {
+      p.slots[i] = targetSim.makeWeaponSlot(paramWeapons[i]!);
+    }
     p.activeSlot = 0;
-    p.perks.elemental_catalyst = 1;
-    p.perks.regeneration = 1;
-    p.perks.high_voltage = 1;
-    p.perks.thick_skinned = 1;
-    p.maxHp = 165;
-    p.hp = 165;
-    p.shield = 60;
-    p.xpLevel = 18;
-  } else if (level >= 8) {
-    p.slots[0] = targetSim.makeWeaponSlot('napalm_launcher');
-    p.slots[1] = targetSim.makeWeaponSlot('helios_rail');
-    p.slots[2] = targetSim.makeWeaponSlot('stormcaster');
-    p.activeSlot = 2;
-    p.perks.pyromaniac = 1;
-    p.perks.high_voltage = 1;
-    p.perks.trigger_happy = 1;
-    p.perks.thick_skinned = 1;
-    p.maxHp = 135;
-    p.hp = 135;
-    p.shield = 60;
-    p.xpLevel = 8;
-  } else if (level >= 4) {
-    p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
-    p.slots[1] = targetSim.makeWeaponSlot('arc_tesla');
-    p.slots[2] = targetSim.makeWeaponSlot('emp_disruptor');
-    p.activeSlot = 1;
-    p.perks.high_voltage = 1;
-    p.perks.emp_overcharge = 1;
-    p.perks.trigger_happy = 1;
-    p.xpLevel = 5;
-  } else {
-    p.slots[0] = targetSim.makeWeaponSlot('prism_laser');
-    p.slots[1] = targetSim.makeWeaponSlot('acid_sprayer');
-    p.slots[2] = targetSim.makeWeaponSlot('dragonbreath');
-    p.activeSlot = 0;
-    p.perks.fast_loader = 1;
-    p.xpLevel = 3;
+  }
+  if (paramPerks.length > 0) {
+    for (const id of paramPerks) {
+      p.perks[id] = (p.perks[id] ?? 0) + 1;
+    }
   }
 }
 
