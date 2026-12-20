@@ -8,7 +8,7 @@ import {
   getUnlockQuestForWeapon,
 } from '../sim/data/quests';
 import { ALL_WEAPON_IDS, WEAPON_DEFS } from '../sim/data/weapons';
-import { CAMPAIGN_LEVELS, MAX_SLOTS, type GameMode, type InputDevice, type PerkId } from '../sim/types';
+import { CAMPAIGN_LEVELS, MAX_SLOTS, type GameMode, type InputDevice, type PerkId, type PlayerAvatar } from '../sim/types';
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
 import { formatTime, type HighScoreStore, type ScoreMode } from './HighScores';
@@ -51,6 +51,7 @@ export interface HudCallbacks {
   onToggleBot(): void;
   onToggleAutoFire(): void;
   onToggleMute(): void;
+  onToggleAvatar(): void;
   onSfxVolume(v: number): void;
   onMusicVolume(v: number): void;
 }
@@ -112,6 +113,8 @@ export class HudController {
   private readonly touchBtn: HTMLButtonElement;
   private readonly autoFireBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
+  private readonly titleAvatarBtn: HTMLButtonElement;
+  private readonly avatarBtn: HTMLButtonElement;
 
   private lastPerkSignature = '';
   private lastOwnedPerksSim: GameSim | null = null;
@@ -237,6 +240,8 @@ export class HudController {
     this.touchBtn = document.getElementById('btn-touch') as HTMLButtonElement;
     this.autoFireBtn = document.getElementById('btn-autofire') as HTMLButtonElement;
     this.muteBtn = document.getElementById('btn-mute') as HTMLButtonElement;
+    this.titleAvatarBtn = document.getElementById('btn-title-avatar') as HTMLButtonElement;
+    this.avatarBtn = document.getElementById('btn-avatar') as HTMLButtonElement;
 
     this.initPersistentBuffs();
     this.initPersistentWeaponSlots();
@@ -382,6 +387,8 @@ export class HudController {
     this.touchBtn.addEventListener('click', () => this.cb.onToggleTouch());
     this.autoFireBtn.addEventListener('click', () => this.cb.onToggleAutoFire());
     this.muteBtn.addEventListener('click', () => this.cb.onToggleMute());
+    this.titleAvatarBtn.addEventListener('click', () => this.cb.onToggleAvatar());
+    this.avatarBtn.addEventListener('click', () => this.cb.onToggleAvatar());
 
     const sfxSlider = document.getElementById('slider-sfx') as HTMLInputElement | null;
     sfxSlider?.addEventListener('input', () => this.cb.onSfxVolume(Number(sfxSlider.value) / 100));
@@ -395,12 +402,21 @@ export class HudController {
     this.bannerTimer = duration;
   }
 
-  public updateSettingsLabels(crtMode: CrtMode, touchOn: boolean, autoFire: boolean, muted: boolean): void {
+  public updateSettingsLabels(
+    crtMode: CrtMode,
+    touchOn: boolean,
+    autoFire: boolean,
+    muted: boolean,
+    avatar: PlayerAvatar = 'soldier'
+  ): void {
     const crtName = crtMode === 2 ? 'CRT Arcade' : crtMode === 1 ? 'Sharp + Bloom' : 'Raw Pixels';
+    const isLlama = avatar === 'llama';
     this.crtBtn.textContent = `Display: ${crtName}`;
     this.touchBtn.textContent = `Touch Controls: ${touchOn ? 'ON' : 'OFF'}`;
     this.autoFireBtn.textContent = `Gamepad Auto-Fire: ${autoFire ? 'ON' : 'OFF'}`;
     this.muteBtn.textContent = `Audio: ${muted ? 'MUTED' : 'ON'}`;
+    this.titleAvatarBtn.textContent = isLlama ? 'HERO: CYBER-LLAMA' : 'HERO: SOLDIER';
+    this.avatarBtn.textContent = isLlama ? 'Hero: Cyber-Llama' : 'Hero: Soldier';
   }
 
   public setNewRecord(flag: boolean): void {

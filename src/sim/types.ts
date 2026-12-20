@@ -25,6 +25,8 @@ export const ALL_DAMAGE_TYPES: readonly DamageType[] = [
   'lightning',
 ];
 
+export type PlayerAvatar = 'soldier' | 'llama';
+
 export type EnemyTag = 'bio' | 'robot' | 'armored' | 'shielded' | 'boss';
 
 export type EnemyId =
@@ -598,7 +600,7 @@ export type SimEvent =
   | { type: 'baiter_warp'; x: number; y: number }
   | { type: 'level_up'; level: number; x: number; y: number }
   | { type: 'perk_pick'; perkId: PerkId }
-  | { type: 'wave_start'; level: number; name: string; isBoss: boolean }
+  | { type: 'wave_start'; level: number; name: string; isBoss: boolean; themeIndex?: number; isHerdWave?: boolean }
   | { type: 'level_clear'; level: number }
   | { type: 'boss_spawn'; enemyType: EnemyId; name: string }
   | { type: 'victory'; score: number }

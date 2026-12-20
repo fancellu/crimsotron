@@ -154,4 +154,15 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
     const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
     expect(mainSrc).toContain('input.onDialogOpened()');
   });
+
+  it('exposes the playable Cyber-Llama avatar toggle in Title & Pause dialogs with persistence', () => {
+    const html = readFileSync(resolve('index.html'), 'utf-8');
+    expect(html).toContain('id="btn-title-avatar"');
+    expect(html).toContain('id="btn-avatar"');
+    const hudSrc = readFileSync(resolve('src/ui/HudController.ts'), 'utf-8');
+    expect(hudSrc).toContain('onToggleAvatar');
+    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
+    expect(mainSrc).toContain('onToggleAvatar');
+    expect(mainSrc).toContain('crimsotron.avatar');
+  });
 });

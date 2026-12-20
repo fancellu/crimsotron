@@ -83,6 +83,8 @@ function scalePixelArt(baseRows: readonly string[], scale: number): string[] {
 export class PixelSprites {
   public readonly playerFrames: SpriteEntry[];
   public readonly playerFlash: SpriteEntry;
+  public readonly playerLlamaFrames: SpriteEntry[];
+  public readonly playerLlamaFlash: SpriteEntry;
   public readonly enemies: Record<EnemyId, SpriteEntry[]>;
   public readonly enemyFlashes: Record<EnemyId, SpriteEntry[]>;
   public readonly humanFrames: SpriteEntry[];
@@ -132,6 +134,45 @@ export class PixelSprites {
     );
     this.playerFrames = [p0, p1];
     this.playerFlash = buildFlashSprite(p0);
+
+    // Playable Llamatron Cyber-Llama hero!
+    const plPal = {
+      w: '#fff8eb', // fluffy white wool
+      c: '#22f3ff', // electric cyan cyber-visor
+      p: '#ff2a6d', // hot-pink combat bandana/saddle
+      g: '#ffe875', // gold buckle
+      d: '#1e1b2e', // dark hooves/eye
+    };
+    const l0 = buildSprite(
+      [
+        '.w.w......',
+        '.www......',
+        '.wdcc.....',
+        '.www......',
+        '.ppw......',
+        '.wwppppw..',
+        '.wwpgppw..',
+        '.w.w..w...',
+        '.d.d..d...',
+      ],
+      plPal
+    );
+    const l1 = buildSprite(
+      [
+        '.w.w......',
+        '.www......',
+        '.wdcc.....',
+        '.www......',
+        '.ppw......',
+        '.wwppppw..',
+        '.wwpgppw..',
+        'w..w...w..',
+        'd..d...d..',
+      ],
+      plPal
+    );
+    this.playerLlamaFrames = [l0, l1];
+    this.playerLlamaFlash = buildFlashSprite(l0);
 
     // Build all 13 enemies + bosses (2-frame animations)
     this.enemies = {

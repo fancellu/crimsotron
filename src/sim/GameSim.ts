@@ -472,6 +472,8 @@ export class GameSim {
       level: levelNum,
       name: this.levelDef.name,
       isBoss: this.levelDef.isBoss,
+      themeIndex: this.levelDef.themeIndex,
+      isHerdWave: this.levelDef.llamas >= 4,
     });
   }
 

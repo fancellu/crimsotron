@@ -1678,4 +1678,37 @@ describe('GameSim core mechanics', () => {
     expect(sawBaiterWarp).toBe(true);
     expect(bSim.enemies.some((e) => e.type === 'baiter')).toBe(true);
   });
+
+  it('emits themeIndex and isHerdWave metadata on wave_start for Track J chroma strobes', () => {
+    // Sector 1 has only 1 Beastie -> not a herd wave
+    const s1 = new GameSim({ seed: 7001, mode: 'campaign', startLevel: 1 });
+    s1.spawns = [];
+    s1.enemies = [];
+    let ev1: { themeIndex?: number; isHerdWave?: boolean } | null = null;
+    s1.step(FIXED_DT, emptyInput()); // level_clear
+    for (let i = 0; i < 200 && !ev1; i++) {
+      const evs = s1.step(FIXED_DT, emptyInput());
+      const ws = evs.find((e) => e.type === 'wave_start');
+      if (ws && ws.type === 'wave_start') ev1 = ws;
+    }
+    expect(ev1).not.toBeNull();
+    // Advancing past Sector 1 starts Sector 2 (themeIndex 1, llamas: 1 -> false)
+    expect(ev1!.themeIndex).toBe(1);
+    expect(ev1!.isHerdWave).toBe(false);
+
+    // Clearing Sector 10 starts Sector 11 (LLAMA STAMPEDE: themeIndex 5, llamas: 7 -> true)
+    const s10 = new GameSim({ seed: 7010, mode: 'campaign', startLevel: 10 });
+    s10.spawns = [];
+    s10.enemies = [];
+    let ev11: { themeIndex?: number; isHerdWave?: boolean } | null = null;
+    s10.step(FIXED_DT, emptyInput());
+    for (let i = 0; i < 200 && !ev11; i++) {
+      const evs = s10.step(FIXED_DT, emptyInput());
+      const ws = evs.find((e) => e.type === 'wave_start');
+      if (ws && ws.type === 'wave_start') ev11 = ws;
+    }
+    expect(ev11).not.toBeNull();
+    expect(ev11!.themeIndex).toBe(5);
+    expect(ev11!.isHerdWave).toBe(true);
+  });
 });

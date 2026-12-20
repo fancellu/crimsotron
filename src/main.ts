@@ -6,14 +6,33 @@ import { WebGLRenderer } from './render/WebGLRenderer';
 import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { getNextQuest, getQuestById } from './sim/data/quests';
 import { GameSim } from './sim/GameSim';
-import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode } from './sim/types';
+import { CAMPAIGN_LEVELS, FIXED_DT, type GameMode, type PlayerAvatar } from './sim/types';
 import { HighScoreStore } from './ui/HighScores';
 import { HudController, type ScreenState } from './ui/HudController';
 import { MenuNavigator } from './ui/MenuNavigator';
 import { ProgressionStore } from './ui/ProgressionStore';
 
+const AVATAR_STORAGE_KEY = 'crimsotron.avatar';
+
+function loadAvatar(): PlayerAvatar {
+  try {
+    return localStorage.getItem(AVATAR_STORAGE_KEY) === 'llama' ? 'llama' : 'soldier';
+  } catch {
+    return 'soldier';
+  }
+}
+
+function saveAvatar(avatar: PlayerAvatar): void {
+  try {
+    localStorage.setItem(AVATAR_STORAGE_KEY, avatar);
+  } catch {
+    // Ignore storage quota/privacy failures
+  }
+}
+
 const highScores = new HighScoreStore();
 const progression = new ProgressionStore();
+let playerAvatar: PlayerAvatar = loadAvatar();
 let previousScreenBeforeScores: ScreenState = 'title';
 let previousScreenBeforeUnlocks: ScreenState = 'paused';
 let currentQuestId = '1.1';
@@ -32,6 +51,7 @@ let paused = false;
 let accumulator = 0;
 let currentMode: GameMode = 'campaign';
 
+renderer.scene.playerAvatar = playerAvatar;
 renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
 
 function syncSettings(): void {
@@ -39,7 +59,8 @@ function syncSettings(): void {
     renderer.crtMode,
     touchOverlay.isEnabled(),
     input.gamepadAutoFire,
-    audio.muted
+    audio.muted,
+    playerAvatar
   );
 }
 
@@ -346,6 +367,15 @@ const hud = new HudController({
   },
   onToggleMute: () => {
     audio.setMuted(!audio.muted);
+    syncSettings();
+  },
+  onToggleAvatar: () => {
+    playerAvatar = playerAvatar === 'soldier' ? 'llama' : 'soldier';
+    saveAvatar(playerAvatar);
+    renderer.scene.playerAvatar = playerAvatar;
+    if (playerAvatar === 'llama') {
+      renderer.scene.triggerChromaStrobe(0.8);
+    }
     syncSettings();
   },
   onSfxVolume: (v) => audio.setSfxVolume(v),

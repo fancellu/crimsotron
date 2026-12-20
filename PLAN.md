@@ -336,4 +336,7 @@ Rebalancing the **Robotron: 2084 × Llamatron: 2112 × Crimsonland** triad so al
   - **Mandelbrot** (`mandelbrot`, "M-Set Fractal"): weaving fractal enemy that emits a retro shriek and counter-fires an aimed bolt when struck directly (1.05s cooldown).
   - **16-Ton Weight** (`weight16`): telegraphed overhead sky-drop hazard slamming down after 1.45s, crushing enemies (`340` dmg) or damaging the player underneath.
   - **Neon Baiter** (`baiter`): high-speed swooping anti-stall pursuer warping in on non-boss waves dragging past 50s (and appearing in Sector 26 / Survival L9+).
-- [ ] **Track J — Llamatron Personality & Psychedelic Juice**: Playable Cyber-Llama toggle (`Soldier` / `Cyber-Llama`), psychedelic chroma-cycling border strobes, synthesized animal/shriek/thud SFX, and cheeky floating callouts (`BAA!`, `GROOVY!`, `FLOYD!`).
+- [x] **Track J — Llamatron Personality & Psychedelic Juice**:
+  - **Playable Cyber-Llama Toggle**: Switch between `Soldier` and `Cyber-Llama` hero sprites on the Title and Pause screens (persisted in `localStorage` under `crimsotron.avatar`, with a brief chroma-strobe flash and pink dash sparkles).
+  - **Psychedelic Chroma-Cycling Border Strobes**: Dual-layer HSL neon strobes across the arena perimeter (and bloom pass) triggered by Herd Waves, high rescue combos (`4+`), Floyd Prisms, Smart Bombs, and Nukes.
+  - **Llamasoft SFX & Cheeky Callouts**: Per-species Beastie bleat pitch/timbre (`sheep`, `goat`, `camel`, `llama`), shimmering Floyd rainbow chord, Smart Bomb/Nuke strobe chord, and floating callouts (`GROOVY!`, `MINT!`, `FLOYD!`, `ZAP-O-RAMA!`, `HERD WAVE!`).

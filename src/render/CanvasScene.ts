@@ -1,7 +1,7 @@
 import { WEAPON_DEFS } from '../sim/data/weapons';
 import { DAMAGE_TYPE_DEFS } from '../sim/data/damageTypes';
-import { WORLD_H, WORLD_W, type DamageType, type InputDevice, type SimEvent } from '../sim/types';
-import type { GameSim } from '../sim/GameSim';
+import { ARENA_MARGIN, type GameSim } from '../sim/GameSim';
+import { WORLD_H, WORLD_W, type DamageType, type InputDevice, type PlayerAvatar, type SimEvent } from '../sim/types';
 import { PixelSprites } from './PixelSprites';
 import { TerrainLayer } from './TerrainLayer';
 
@@ -107,6 +107,12 @@ export class CanvasScene {
   public damageFlash = 0;
   public hitstopTimer = 0;
   private hitstopCooldown = 0;
+  public playerAvatar: PlayerAvatar = 'soldier';
+  private chromaStrobeTimer = 0;
+
+  public triggerChromaStrobe(duration: number): void {
+    this.chromaStrobeTimer = Math.max(this.chromaStrobeTimer, duration);
+  }
 
   public viewW = 480;
   public viewH = 270;
@@ -287,6 +293,9 @@ export class CanvasScene {
         }
         case 'dash': {
           this.spawnBurst(ev.x, ev.y, 10, '#22f3ff', 95, 0.28, true);
+          if (this.playerAvatar === 'llama') {
+            this.spawnBurst(ev.x, ev.y, 6, '#ff2a6d', 110, 0.3, true);
+          }
           break;
         }
         case 'rescue': {
@@ -301,15 +310,19 @@ export class CanvasScene {
                   : ev.kind === 'camel'
                     ? 'CAMEL!'
                     : 'SAVED!';
+          const flair = isBeastie ? (ev.combo >= 5 ? ' GROOVY!' : ev.combo >= 3 ? ' MINT!' : '') : '';
+          if (isBeastie && ev.combo >= 4) {
+            this.triggerChromaStrobe(1.2);
+          }
           this.spawnBurst(ev.x, ev.y, 16, isBeastie ? '#ff2a6d' : '#4ade80', 130, 0.45, true);
           this.pushText(
             ev.x,
             ev.y - 16,
             -40,
-            `${label} +${ev.points}`,
+            `${label}${flair} +${ev.points}`,
             isBeastie ? '#ff79c6' : '#80ed99',
             1.05,
-            1.15
+            ev.combo >= 5 ? 1.3 : 1.15
           );
           break;
         }
@@ -357,8 +370,22 @@ export class CanvasScene {
           break;
         }
         case 'pickup': {
-          this.pushText(ev.x, ev.y - 14, -38, ev.label, ev.color, 0.85, 1.05);
-          this.spawnBurst(ev.x, ev.y, 8, ev.color, 95, 0.3, true);
+          if (ev.label.startsWith('FLOYD')) {
+            this.triggerChromaStrobe(3.2);
+            const rainbow = ['#ff2a6d', '#ffe875', '#4ade80', '#22f3ff', '#c084fc'];
+            for (const c of rainbow) {
+              this.spawnBurst(ev.x, ev.y, 6, c, 155, 0.55, true);
+            }
+            this.pushText(ev.x, ev.y - 16, -44, 'FLOYD! GROOVY! +2500', '#ffe875', 1.25, 1.3);
+          } else if (ev.label.includes('SMART BOMB') || ev.label.includes('NUKE')) {
+            this.triggerChromaStrobe(2.2);
+            this.pushText(ev.x, ev.y - 14, -38, ev.label, ev.color, 0.95, 1.15);
+            this.pushText(ev.x, ev.y - 30, -48, 'ZAP-O-RAMA!', '#22f3ff', 1.1, 1.25);
+            this.spawnBurst(ev.x, ev.y, 12, ev.color, 130, 0.4, true);
+          } else {
+            this.pushText(ev.x, ev.y - 14, -38, ev.label, ev.color, 0.85, 1.05);
+            this.spawnBurst(ev.x, ev.y, 8, ev.color, 95, 0.3, true);
+          }
           break;
         }
         case 'player_hurt': {
@@ -386,7 +413,11 @@ export class CanvasScene {
           break;
         }
         case 'wave_start': {
-          this.resetForNewLevel((ev.level - 1) % 5);
+          this.resetForNewLevel(ev.themeIndex ?? ((ev.level - 1) % 8));
+          if (ev.isHerdWave) {
+            this.triggerChromaStrobe(2.6);
+            this.pushText(WORLD_W * 0.5, WORLD_H * 0.42, -24, 'HERD WAVE! GROOVY!', '#ff79c6', 1.4, 1.35);
+          }
           break;
         }
         case 'level_up': {
@@ -446,6 +477,7 @@ export class CanvasScene {
     if (this.hitstopTimer > 0) this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
     if (this.hitstopCooldown > 0) this.hitstopCooldown = Math.max(0, this.hitstopCooldown - dt);
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 3.4);
+    if (this.chromaStrobeTimer > 0) this.chromaStrobeTimer = Math.max(0, this.chromaStrobeTimer - dt);
     this.shake = Math.max(0, this.shake - dt * 28);
     this.recoilX *= Math.pow(0.001, dt);
     this.recoilY *= Math.pow(0.001, dt);
@@ -538,6 +570,34 @@ export class CanvasScene {
       w,
       h
     );
+
+    // 1b. Track J: Psychedelic chroma-cycling arena border strobes
+    if (this.chromaStrobeTimer > 0) {
+      const fade = Math.min(1, this.chromaStrobeTimer / 0.5);
+      const hue = (sim.time * 420) % 360;
+      const hue2 = (hue + 140) % 360;
+      const m = ARENA_MARGIN - 2;
+      const bx = this.toScreenX(m);
+      const by = this.toScreenY(m);
+      const bw = (WORLD_W - m * 2) * scale;
+      const bh = (WORLD_H - m * 2) * scale;
+      sCtx.save();
+      sCtx.globalAlpha = 0.85 * fade;
+      sCtx.strokeStyle = `hsl(${hue.toFixed(0)}, 100%, 60%)`;
+      sCtx.lineWidth = 3;
+      sCtx.strokeRect(bx, by, bw, bh);
+      sCtx.strokeStyle = `hsl(${hue2.toFixed(0)}, 100%, 65%)`;
+      sCtx.lineWidth = 1.5;
+      sCtx.strokeRect(bx + 3, by + 3, bw - 6, bh - 6);
+      sCtx.restore();
+
+      eCtx.save();
+      eCtx.globalAlpha = 0.9 * fade;
+      eCtx.strokeStyle = `hsl(${hue.toFixed(0)}, 100%, 58%)`;
+      eCtx.lineWidth = 5;
+      eCtx.strokeRect(bx, by, bw, bh);
+      eCtx.restore();
+    }
 
     // 2. Ground hazard zones (fire, acid, poison, chrono time-slow bubble)
     for (const hz of sim.hazards) {
@@ -913,50 +973,6 @@ export class CanvasScene {
           eCtx.stroke();
           // Descending iron weight
           const dropY = fy - frac * frac * 320 * scale;
-          const dw = Math.round(wSp.w * 2.1 * scale);
-          const dh = Math.round(wSp.h * 2.1 * scale);
-          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(dropY - dh), dw, dh);
-        } else if (fw.impactTimer > 0) {
-          const fade = Math.max(0, Math.min(1, fw.impactTimer / 0.65));
-          const dw = Math.round(wSp.w * 2.3 * scale);
-          const dh = Math.round(wSp.h * 1.8 * scale);
-          sCtx.save();
-          sCtx.globalAlpha = fade;
-          sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(fy - dh * 0.75), dw, dh);
-          sCtx.restore();
-        }
-      }
-    }
-
-    // 5b. Track I: 16-Ton Falling Weights (telegraphed overhead shadow + slam)
-    if (sim.fallingWeights.length > 0) {
-      const wSp = this.sprites.weight16Sprite;
-      for (const fw of sim.fallingWeights) {
-        const fx = this.toScreenX(fw.x);
-        const fy = this.toScreenY(fw.y);
-        const fr = Math.max(8, fw.radius * scale);
-        if (fw.timer > 0) {
-          const frac = Math.max(0, Math.min(1, fw.timer / Math.max(0.01, fw.maxTimer)));
-          const progress = 1 - frac;
-          // Growing dark ground shadow
-          sCtx.fillStyle = `rgba(0, 0, 0, ${0.22 + progress * 0.48})`;
-          sCtx.beginPath();
-          sCtx.ellipse(fx, fy, fr * (0.28 + progress * 0.72), fr * (0.14 + progress * 0.34), 0, 0, Math.PI * 2);
-          sCtx.fill();
-          // Pulsing danger ring
-          const ringCol = frac < 0.35 && Math.floor(sim.time * 24) % 2 === 0 ? '#ff2a6d' : '#facc15';
-          sCtx.strokeStyle = ringCol;
-          sCtx.lineWidth = 2;
-          sCtx.beginPath();
-          sCtx.arc(fx, fy, fr, 0, Math.PI * 2);
-          sCtx.stroke();
-          eCtx.strokeStyle = ringCol;
-          eCtx.lineWidth = 1.5;
-          eCtx.beginPath();
-          eCtx.arc(fx, fy, fr, 0, Math.PI * 2);
-          eCtx.stroke();
-          // Descending iron weight
-          const dropY = fy - frac * frac * 320 * scale;
           const dw = Math.round(wSp.w * 1.45 * scale);
           const dh = Math.round(wSp.h * 1.45 * scale);
           sCtx.drawImage(wSp.canvas, Math.round(fx - dw / 2), Math.round(dropY - dh), dw, dh);
@@ -977,11 +993,13 @@ export class CanvasScene {
     const pwy = p.prevY + (p.y - p.prevY) * alpha;
     const ppx = this.toScreenX(pwx);
     const ppy = this.toScreenY(pwy);
+    const pFrames = this.playerAvatar === 'llama' ? this.sprites.playerLlamaFrames : this.sprites.playerFrames;
+    const pFlash = this.playerAvatar === 'llama' ? this.sprites.playerLlamaFlash : this.sprites.playerFlash;
     if (p.dashTimer > 0) {
       sCtx.globalAlpha = 0.4;
-      sCtx.drawImage(this.sprites.playerFlash.canvas, ppx - p.dashDirX * 8 - 9, ppy - p.dashDirY * 8 - 8, 18, 16);
+      sCtx.drawImage(pFlash.canvas, ppx - p.dashDirX * 8 - 9, ppy - p.dashDirY * 8 - 8, 18, 16);
       sCtx.globalAlpha = 1;
-      eCtx.fillStyle = '#22f3ff';
+      eCtx.fillStyle = this.playerAvatar === 'llama' ? '#ff2a6d' : '#22f3ff';
       eCtx.fillRect(ppx - 6, ppy - 6, 12, 12);
     }
 
@@ -993,7 +1011,7 @@ export class CanvasScene {
     const pBlink = p.invulnTimer > 0 && Math.floor(sim.time * 18) % 2 === 0;
     if (!pBlink || p.dashTimer > 0) {
       const pFrame = Math.floor(p.walkCycle) & 1;
-      const pSp = p.hitFlash > 0 ? this.sprites.playerFlash : this.sprites.playerFrames[pFrame]!;
+      const pSp = p.hitFlash > 0 ? pFlash : pFrames[pFrame]!;
       sCtx.drawImage(pSp.canvas, ppx - 9, ppy - 8, 18, 16);
     }
 

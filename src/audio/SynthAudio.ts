@@ -326,14 +326,25 @@ export class SynthAudio {
             this.playTone('ui', 760, 1120, 0.05, 'sine', 0.08);
           } else if (ev.kind === 'weapon') {
             this.playArpeggio([440, 554, 659], 0.04, 'square', 0.15);
+          } else if (ev.label.startsWith('FLOYD')) {
+            this.playArpeggio([523, 659, 784, 988, 1175, 1568], 0.04, 'triangle', 0.22, true);
+          } else if (ev.label.includes('SMART BOMB') || ev.label.includes('NUKE')) {
+            this.playArpeggio([220, 330, 440, 880], 0.035, 'sawtooth', 0.2, true);
           } else {
             this.playArpeggio([523, 659, 784, 987], 0.05, 'triangle', 0.18);
           }
           triggeredThisBatch++;
           break;
         case 'rescue':
-          if (ev.kind !== 'human') {
-            this.playBuffered('llama_bleat', 'ui', 0.32, 0.95 + Math.random() * 0.15);
+          if (ev.kind === 'sheep') {
+            this.playBuffered('llama_bleat', 'ui', 0.3, 1.28 + Math.random() * 0.14);
+          } else if (ev.kind === 'goat') {
+            this.playBuffered('llama_bleat', 'ui', 0.3, 1.12 + Math.random() * 0.1);
+            this.playTone('ui', 520, 440, 0.06, 'sawtooth', 0.14);
+          } else if (ev.kind === 'camel') {
+            this.playBuffered('llama_bleat', 'ui', 0.34, 0.68 + Math.random() * 0.1);
+          } else if (ev.kind === 'llama') {
+            this.playBuffered('llama_bleat', 'ui', 0.32, 0.95 + Math.random() * 0.13);
           } else {
             this.playArpeggio([587, 784, 1046], 0.048, 'triangle', 0.2);
           }
