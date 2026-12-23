@@ -70,6 +70,8 @@ export class WebGLRenderer {
   public readonly scene: CanvasScene;
   public crtMode: CrtMode = 2;
   public readonly usingWebGL: boolean;
+  /** Called when the GPU context is lost; drawing resumes by itself once the browser restores it. */
+  public onContextLost: (() => void) | null = null;
 
   private gl: WebGL2RenderingContext | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
@@ -84,6 +86,7 @@ export class WebGLRenderer {
   private bloomTexB: WebGLTexture | null = null;
   private fboA: WebGLFramebuffer | null = null;
   private fboB: WebGLFramebuffer | null = null;
+  private contextLost = false;
   private bloomW = 240;
   private bloomH = 135;
 
@@ -92,7 +95,6 @@ export class WebGLRenderer {
   private readonly lightColData = new Float32Array(16 * 3);
 
   constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
     this.scene = new CanvasScene();
 
     let glOk = false;
@@ -106,14 +108,39 @@ export class WebGLRenderer {
     } catch (err) {
       console.warn('WebGL2 initialization failed, falling back to 2D canvas:', err);
       this.gl = null;
+      // A canvas that has handed out a WebGL context can never give a 2D one, so swap in a new element
+      const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
+      canvas.replaceWith(replacement);
+      canvas = replacement;
     }
 
+    this.canvas = canvas;
     this.usingWebGL = glOk;
-    if (!glOk) {
+    if (glOk) {
+      canvas.addEventListener('webglcontextlost', this.handleContextLost);
+      canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    } else {
       this.ctx2d = canvas.getContext('2d');
     }
     this.resize(window.innerWidth, window.innerHeight);
   }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault(); // Required, or the browser never restores the context
+    this.contextLost = true;
+    this.onContextLost?.();
+  };
+
+  private handleContextRestored = (): void => {
+    if (!this.gl) return;
+    try {
+      this.initGL(this.gl); // Every GL object died with the old context
+      this.contextLost = false;
+      this.resize(window.innerWidth, window.innerHeight);
+    } catch (err) {
+      console.error('Could not rebuild WebGL resources after a context loss:', err);
+    }
+  };
 
   private createTex(gl: WebGL2RenderingContext, filter: number, w: number, h: number): WebGLTexture {
     const tex = gl.createTexture()!;
@@ -212,10 +239,6 @@ export class WebGLRenderer {
     return this.crtMode;
   }
 
-  public getCrtModeLabel(): string {
-    return this.crtMode === 2 ? 'CRT Arcade' : this.crtMode === 1 ? 'Sharp + Bloom' : 'Raw Pixels';
-  }
-
   public render(
     sim: GameSim,
     showReticle: boolean,
@@ -228,6 +251,7 @@ export class WebGLRenderer {
       activeDevice,
       alpha
     );
+    if (this.contextLost) return;
     if (!this.usingWebGL || !this.gl || !this.blurProg || !this.compProg || !this.blurLoc || !this.compLoc || !this.vao) {
       if (this.ctx2d) {
         this.ctx2d.imageSmoothingEnabled = false;

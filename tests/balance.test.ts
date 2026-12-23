@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_DAMAGE_TYPES } from '../src/sim/types';
 import { runBalanceSuite } from '../src/sim/bot/Runner';
+import { EXPERT_GATE_SEEDS, measureExpertWinRate } from '../scripts/expertWinRate';
 
 describe('BalanceBot regression gates', () => {
   it('passes invariants, L1 accessibility, skill gradient, ablations, and damage coverage', () => {
@@ -10,7 +11,6 @@ describe('BalanceBot regression gates', () => {
     expect(invariantViolations).toEqual([]);
 
     expect(summaries.casual!.level1ClearRate).toBeGreaterThanOrEqual(0.9);
-    expect(summaries.expert!.winRate).toBeGreaterThanOrEqual(0.7);
     expect(summaries.solid!.avgScore).toBeGreaterThan(summaries.casual!.avgScore);
     expect(summaries.expert!.avgScore).toBeGreaterThan(summaries.noPerks!.avgScore);
     expect(summaries.expert!.avgScore).toBeGreaterThan(summaries.pistolOnly!.avgScore);
@@ -19,4 +19,8 @@ describe('BalanceBot regression gates', () => {
       expect(totalDamageByType[dt]).toBeGreaterThan(0);
     }
   }, 60000);
+
+  it('keeps the expert campaign win rate at 70% or better', async () => {
+    expect(await measureExpertWinRate(EXPERT_GATE_SEEDS)).toBeGreaterThanOrEqual(0.7);
+  }, 240000);
 });

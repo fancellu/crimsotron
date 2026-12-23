@@ -753,10 +753,6 @@ export function getQuestById(id: string): QuestDef | undefined {
   return QUESTS.find((q) => q.id === id);
 }
 
-export function getQuestByIndex(index: number): QuestDef | undefined {
-  return QUESTS[index];
-}
-
 export function getNextQuest(id: string): QuestDef | undefined {
   const cur = getQuestById(id);
   if (!cur) return undefined;

@@ -72,7 +72,7 @@ Generated from live definitions in [`src/sim/data/perks.ts`](src/sim/data/perks.
 | **High Voltage** | `high_voltage` | 2 | Lightning | Quest 1.9 (*Short Circuit*) | — | Lightning jumps +1 target and deals +20% damage. |
 | **Hot Tempered** | `hot_tempered` | 1 | Fire | Quest 1.9 (*Short Circuit*) | — | Every 3–7.5s fires an 8-bolt radial energy ring. |
 | **EMP Overcharge** | `emp_overcharge` | 1 | EMP | Quest 2.1 (*Two Fronts*) | — | +30% EMP radius & stun time; clears wider bullet arcs. |
-| **Elemental Catalyst** | `elemental_catalyst` | 1 | — | Quest 2.10 (*Iron Citadel*) | — | +30% elemental synergy combo damage & radius. |
+| **Elemental Catalyst** | `elemental_catalyst` | 1 | — | Quest 2.10 (*Iron Citadel*) | — | +35% synergy combo damage & +30% radius. |
 | **Chrono Mastery** | `chrono_mastery` | 1 | Time-Slow | Quest 2.3 (*Chrono Drift*) | — | Longer slows; dashing leaves a time-dilation bubble. |
 | **Veins of Poison** | `veins_of_poison` | 1 | Poison | Quest 2.3 (*Chrono Drift*) | — | Unshielded melee attackers are poisoned (strong w/ Toxic Av.). |
 | **Radioactive** | `radioactive` | 1 | Poison | Quest 2.5 (*Nuclear Glow*) | — | Glowing green aura melts nearby enemies (95px). |

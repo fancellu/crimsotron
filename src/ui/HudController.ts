@@ -12,6 +12,7 @@ import { CAMPAIGN_LEVELS, MAX_SLOTS, type GameMode, type InputDevice, type PerkI
 import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
 import { formatTime, type HighScoreStore, type ScoreMode } from './HighScores';
+import type { RunResult } from '../game/GameSession';
 import type { ProgressionStore, QuestClearResult } from './ProgressionStore';
 
 export type ScreenState =
@@ -178,6 +179,7 @@ export class HudController {
   private unlocksTab: 'weapons' | 'perks' = 'weapons';
   private lastQuestResult: QuestClearResult | null = null;
   private isNewBest = false;
+  private botAssisted = false;
 
   constructor(
     private readonly cb: HudCallbacks,
@@ -419,12 +421,10 @@ export class HudController {
     this.avatarBtn.textContent = isLlama ? 'Hero: Cyber-Llama' : 'Hero: Soldier';
   }
 
-  public setNewRecord(flag: boolean): void {
-    this.isNewBest = flag;
-  }
-
-  public setQuestResult(result: QuestClearResult | null): void {
-    this.lastQuestResult = result;
+  public setRunResult(result: RunResult): void {
+    this.isNewBest = result.isNewBest;
+    this.lastQuestResult = result.questResult;
+    this.botAssisted = result.botAssisted;
   }
 
   public setQuestTier(tier: 1 | 2 | 3): void {
@@ -881,7 +881,7 @@ export class HudController {
     // End summary screen (rendered once on entry, not every frame!)
     if (screen === 'victory' || screen === 'game_over') {
       const t = sim.telemetry;
-      const endSig = `${screen}|${sim.mode}|${sim.questDef?.id ?? ''}|${t.score}|${t.kills}|${this.isNewBest}|${this.lastQuestResult?.nextQuestId ?? ''}`;
+      const endSig = `${screen}|${sim.mode}|${sim.questDef?.id ?? ''}|${t.score}|${t.kills}|${this.isNewBest}|${this.lastQuestResult?.nextQuestId ?? ''}|${this.botAssisted}`;
       if (endSig !== this.lastEndSignature) {
         this.lastEndSignature = endSig;
         const isQuest = sim.mode === 'quest' && sim.questDef !== null;
@@ -908,7 +908,9 @@ export class HudController {
         this.newRecordEl.classList.toggle('hidden', !this.isNewBest);
 
         let unlockMsg = '';
-        if (isQuest && screen === 'victory' && sim.questDef) {
+        if (this.botAssisted) {
+          unlockMsg = 'BOT-ASSISTED RUN · NOT RECORDED';
+        } else if (isQuest && screen === 'victory' && sim.questDef) {
           const res = this.lastQuestResult;
           const parts: string[] = [];
           if (res?.newlyUnlockedWeapon) {

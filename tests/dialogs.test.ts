@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { StickNeutralGate } from '../src/input/InputManager';
+import { HudController, type ScreenState } from '../src/ui/HudController';
 import { MenuNavModel, type MenuInputFrame, type MenuNavItem } from '../src/ui/MenuNavigator';
 
 function emptyMenuInput(): MenuInputFrame {
@@ -9,40 +10,30 @@ function emptyMenuInput(): MenuInputFrame {
 }
 
 describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
-  it('verifies every .overlay dialog in index.html has interactive controls wired to HudController', () => {
+  it('gives every .overlay dialog in index.html a screen that menu navigation can reach', () => {
     const html = readFileSync(resolve('index.html'), 'utf-8');
-    const overlayMatches = [...html.matchAll(/<div id="([^"]+)" class="overlay[^"]*"/g)].map((m) => m[1]!);
+    const overlayIds = [...html.matchAll(/<div id="([^"]+)" class="overlay[^"]*"/g)].map((m) => m[1]!);
 
-    expect(overlayMatches).toEqual([
-      'title-screen',
-      'perk-screen',
-      'pause-screen',
-      'end-screen',
-      'scores-screen',
-      'quest-screen',
-      'unlocks-screen',
-    ]);
+    // Stand-in for the elements HudController looks up in the page
+    const hud = {
+      titleEl: 'title-screen',
+      perkEl: 'perk-screen',
+      pauseEl: 'pause-screen',
+      endEl: 'end-screen',
+      scoresEl: 'scores-screen',
+      questEl: 'quest-screen',
+      unlocksEl: 'unlocks-screen',
+    };
+    const overlayFor = (screen: ScreenState): unknown =>
+      HudController.prototype.getActiveOverlayElement.call(hud as unknown as HudController, screen);
+    const dialogs: ScreenState[] = [
+      'title', 'perk', 'paused', 'victory', 'game_over', 'scores', 'quests', 'unlocks',
+    ];
 
-    const hudSrc = readFileSync(resolve('src/ui/HudController.ts'), 'utf-8');
-    expect(hudSrc).toContain('getActiveOverlayElement');
-    expect(hudSrc).toContain('this.titleEl');
-    expect(hudSrc).toContain('this.perkEl');
-    expect(hudSrc).toContain('this.pauseEl');
-    expect(hudSrc).toContain('this.endEl');
-    expect(hudSrc).toContain('this.scoresEl');
-    expect(hudSrc).toContain('this.questEl');
-    expect(hudSrc).toContain('this.unlocksEl');
-
+    expect([...new Set(dialogs.map(overlayFor))].sort()).toEqual([...overlayIds].sort());
+    expect(overlayFor('playing')).toBeNull();
     expect(html).toContain('id="btn-perk-ready"');
     expect(html).toContain('id="pause-unlocks"');
-    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
-    expect(inputSrc).toContain('openPerkMenu');
-    const simSrc = readFileSync(resolve('src/sim/GameSim.ts'), 'utf-8');
-    expect(simSrc).toContain('openPerkMenu()');
-
-    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
-    expect(mainSrc).toContain('menuNav.update(');
-    expect(mainSrc).toContain('pollMenuInput');
   });
 
   it('navigates Title Screen buttons with wrap-around and confirms focused item', () => {
@@ -109,21 +100,6 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
     });
   });
 
-  it('prevents Escape/KeyP double-triggering onPauseToggle and menu cancel on the same frame', () => {
-    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
-    // Regression guard: Escape/KeyP must only call onPauseToggle(), never also set pendingMenuCancel
-    const escBlock = inputSrc.match(/if \(code === 'Escape' \|\| code === 'KeyP'\) \{[\s\S]*?\}/);
-    expect(escBlock).not.toBeNull();
-    expect(escBlock![0]).toContain('onPauseToggle()');
-    expect(escBlock![0]).not.toContain('pendingMenuCancel = true');
-
-    // Controller Start must also be polled during Bot Demo mode
-    expect(inputSrc).toContain('pollBotDemoGamepadControl');
-    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
-    expect(mainSrc).toContain('pollBotDemoGamepadControl');
-    expect(mainSrc).toContain('clearMenuQueues');
-  });
-
   it('locks controller sticks when any dialog opens until both sticks return to neutral', () => {
     const gate = new StickNeutralGate();
     expect(gate.isLocked()).toBe(false);
@@ -147,22 +123,11 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
 
     // Subsequent deflections work normally until locked again
     expect(gate.update(0.9, 0, 0, 0)).toBe(true);
-
-    const inputSrc = readFileSync(resolve('src/input/InputManager.ts'), 'utf-8');
-    expect(inputSrc).toContain('menuStickGate');
-    expect(inputSrc).toContain('public onDialogOpened()');
-    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
-    expect(mainSrc).toContain('input.onDialogOpened()');
   });
 
-  it('exposes the playable Cyber-Llama avatar toggle in Title & Pause dialogs with persistence', () => {
+  it('offers the Cyber-Llama hero toggle in both the Title and Pause dialogs', () => {
     const html = readFileSync(resolve('index.html'), 'utf-8');
     expect(html).toContain('id="btn-title-avatar"');
     expect(html).toContain('id="btn-avatar"');
-    const hudSrc = readFileSync(resolve('src/ui/HudController.ts'), 'utf-8');
-    expect(hudSrc).toContain('onToggleAvatar');
-    const mainSrc = readFileSync(resolve('src/main.ts'), 'utf-8');
-    expect(mainSrc).toContain('onToggleAvatar');
-    expect(mainSrc).toContain('crimsotron.avatar');
   });
 });

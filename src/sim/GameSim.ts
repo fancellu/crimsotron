@@ -57,6 +57,18 @@ const MULTI_PLASMA_FAN: ReadonlyArray<{ off: number; dmgMult: number; spd: numbe
 const MAX_PICKUPS = 90;
 const DROP_GRACE_SECONDS = 0.65;
 const LEVEL_CLEAR_DURATION = 2.4;
+const PISTOL_TOSS_COOLDOWN = 1.5;
+const FIRE_BULLETS_COLOR = '#ff6a1a';
+/** EMP guns keep their full blast and stun under Fire Bullets, and add a fire hit worth this share of it. */
+const BURNING_EMP_FIRE_MULT = 0.5;
+/** 3-Way Shot: two extra side shots, slightly weaker than the main one. */
+const THREE_WAY = { angle: 0.22, damageMult: 0.78, knockbackMult: 0.85, color: '#22f3ff' } as const;
+const MULTI_PLASMA_THREE_WAY_FAN: typeof MULTI_PLASMA_FAN = [
+  ...MULTI_PLASMA_FAN,
+  // Outside the normal fan, where ±THREE_WAY.angle would just overlap its inner bolts
+  { off: -0.72, dmgMult: THREE_WAY.damageMult, spd: 640, size: 5, color: THREE_WAY.color },
+  { off: 0.72, dmgMult: THREE_WAY.damageMult, spd: 640, size: 5, color: THREE_WAY.color },
+];
 const GRID_CELL = 64;
 const GRID_COLS = Math.ceil(WORLD_W / GRID_CELL);
 const GRID_ROWS = Math.ceil(WORLD_H / GRID_CELL);
@@ -109,7 +121,6 @@ export class GameSim {
   public levelClearTimer = 0;
   public bossSupplyTimer = 0;
   public timeSlowFactor = 0;
-  public paused = false;
 
   public player: PlayerState;
   public enemies: EnemyState[] = [];
@@ -241,6 +252,7 @@ export class GameSim {
       activeSlot: 0,
       dashTimer: 0,
       dashCooldown: 0,
+      pistolTossCooldown: 0,
       dashDirX: 1,
       dashDirY: 0,
       invulnTimer: 0.8,
@@ -537,7 +549,9 @@ export class GameSim {
     // Handle level clear celebration breather
     if (this.phase === 'level_clear') {
       this.snapshotPrevPositions();
+      this.time += dt;
       this.levelClearTimer -= dt;
+      this.updateRecoveryTimers(dt);
       this.updatePlayerMovement(dt * 0.65, input);
       const lci = this.levelClearInput;
       lci.moveX = input.moveX;
@@ -641,13 +655,14 @@ export class GameSim {
       (this.mode === 'campaign' || this.mode === 'quest') &&
       this.phase === 'playing' &&
       this.allSpawnsDone() &&
-      this.enemies.every((e) => e.type === 'electrode')
+      this.onlyMinesLeft()
     ) {
       for (const mine of [...this.enemies]) {
         this.spawnShockwave(mine.x, mine.y, 70, 0.02, '#ffde59', false);
         this.emit({ type: 'explosion', x: mine.x, y: mine.y, radius: 70, damageType: 'fire' });
       }
       this.enemies = [];
+      this.rebuildEnemyGrid(); // level_clear never rebuilds it, so drop the cleared mines now
       this.finishLevel();
     }
 
@@ -680,6 +695,14 @@ export class GameSim {
     if (this.phase === 'awaiting_perk') {
       this.phase = 'playing';
     }
+  }
+
+  /** True when nothing but inert electrode mines is left in the arena. */
+  private onlyMinesLeft(): boolean {
+    for (const e of this.enemies) {
+      if (e.type !== 'electrode') return false;
+    }
+    return true;
   }
 
   private allSpawnsDone(): boolean {
@@ -793,15 +816,25 @@ export class GameSim {
     return clamp(f, 0, 1);
   }
 
+  /**
+   * Hit/dash recovery only. Also runs during the level_clear breather, where the buffs, regen and
+   * self-damaging perks in `updatePlayerTimers` stay on hold.
+   */
+  private updateRecoveryTimers(dt: number): void {
+    const p = this.player;
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+    if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+    if (p.pistolTossCooldown > 0) p.pistolTossCooldown = Math.max(0, p.pistolTossCooldown - dt);
+  }
+
   private updatePlayerTimers(dt: number): void {
     const p = this.player;
+    this.updateRecoveryTimers(dt);
     if (p.reflexBoostTimer > 0) p.reflexBoostTimer = Math.max(0, p.reflexBoostTimer - dt);
     // Track B: during Reflex Boost, all other timed buff timers decay in slow motion (0.5x)
     const buffDt = p.reflexBoostTimer > 0 ? dt * 0.5 : dt;
 
-    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
-    if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
     if (p.hotSwapTimer > 0) p.hotSwapTimer = Math.max(0, p.hotSwapTimer - buffDt);
     if (p.overdriveTimer > 0) p.overdriveTimer = Math.max(0, p.overdriveTimer - buffDt);
     if (p.fireBulletsTimer > 0) p.fireBulletsTimer = Math.max(0, p.fireBulletsTimer - buffDt);
@@ -1230,9 +1263,11 @@ export class GameSim {
     const occupiedCount = p.slots.filter((s) => s !== null).length;
     const isVolatile = this.perkLevel('volatile_toss') > 0;
 
-    // Prevent dropping the lone fallback pulse_pistol unless volatile_toss is owned
-    if (occupiedCount === 1 && slot.weaponId === 'pulse_pistol' && !isVolatile) {
-      return false;
+    // The lone fallback pulse_pistol can't be dropped. With volatile_toss it can be thrown, but it
+    // is replaced for free, so a cooldown stops it from being an unlimited grenade supply.
+    if (occupiedCount === 1 && slot.weaponId === 'pulse_pistol') {
+      if (!isVolatile || p.pistolTossCooldown > 0) return false;
+      p.pistolTossCooldown = PISTOL_TOSS_COOLDOWN;
     }
 
     const dropDist = 66;
@@ -1280,9 +1315,7 @@ export class GameSim {
     this.pickups.splice(pickupIndex, 1);
 
     const newSlot = this.makeWeaponSlot(incomingId);
-    if (incomingClip !== undefined && incomingClip > 0) {
-      newSlot.clip = Math.min(newSlot.maxClip, incomingClip);
-    }
+    this.restoreClip(newSlot, incomingClip);
     p.slots[p.activeSlot] = newSlot;
     p.nearbyWeaponPickupId = null;
 
@@ -1312,6 +1345,13 @@ export class GameSim {
       label: WEAPON_DEFS[incomingId].shortName,
       color: WEAPON_DEFS[incomingId].color,
     });
+  }
+
+  /** Gives a picked-up gun the ammo it was dropped with; an empty one starts reloading. */
+  private restoreClip(slot: WeaponSlotState, droppedClip: number | undefined): void {
+    if (droppedClip === undefined) return;
+    slot.clip = clamp(droppedClip, 0, slot.maxClip);
+    if (slot.clip <= 0) this.startReload(slot);
   }
 
   private startReload(slot: WeaponSlotState): void {
@@ -1372,14 +1412,37 @@ export class GameSim {
       damageType: effectiveType,
     });
 
+    const burning = p.fireBulletsTimer > 0;
+    const threeWay = p.threeWayTimer > 0;
+
     if (def.special === 'chain_lightning') {
-      this.fireChainLightning(muzzleX, muzzleY, p.aimAngle, baseDamage, 4 + this.perkLevel('high_voltage'));
+      const color = burning ? FIRE_BULLETS_COLOR : DAMAGE_TYPE_DEFS.lightning.color;
+      const jumps = 4 + this.perkLevel('high_voltage');
+      const struck = new Set<number>();
+      this.fireChainLightning(muzzleX, muzzleY, p.aimAngle, baseDamage, jumps, effectiveType, color, struck);
+      if (threeWay) {
+        const sideDamage = baseDamage * THREE_WAY.damageMult;
+        const sideColor = burning ? FIRE_BULLETS_COLOR : THREE_WAY.color;
+        for (const side of [-THREE_WAY.angle, THREE_WAY.angle]) {
+          this.fireChainLightning(muzzleX, muzzleY, p.aimAngle + side, sideDamage, jumps, effectiveType, sideColor, struck);
+        }
+      }
     } else if (def.special === 'rail_beam') {
-      this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, def.color, def.knockback);
+      const color = burning ? FIRE_BULLETS_COLOR : def.color;
+      this.fireRailBeam(muzzleX, muzzleY, p.aimAngle, baseDamage, effectiveType, color, def.knockback);
+      if (threeWay) {
+        const sideDamage = baseDamage * THREE_WAY.damageMult;
+        const sideColor = burning ? FIRE_BULLETS_COLOR : THREE_WAY.color;
+        const sideKnockback = def.knockback * THREE_WAY.knockbackMult;
+        for (const side of [-THREE_WAY.angle, THREE_WAY.angle]) {
+          this.fireRailBeam(muzzleX, muzzleY, p.aimAngle + side, sideDamage, effectiveType, sideColor, sideKnockback);
+        }
+      }
     } else if (def.special === 'multi_plasma') {
       // Fixed 5-bolt fan: 3 heavy plasma bolts (0, ±0.28 rad) + 2 fast outer bolts (±0.50 rad)
-      for (let i = 0; i < MULTI_PLASMA_FAN.length; i++) {
-        const bolt = MULTI_PLASMA_FAN[i]!;
+      const fan = threeWay ? MULTI_PLASMA_THREE_WAY_FAN : MULTI_PLASMA_FAN;
+      for (let i = 0; i < fan.length; i++) {
+        const bolt = fan[i]!;
         const angle = p.aimAngle + bolt.off;
         const speed = bolt.spd * projSpeedMult;
         this.spawnProjectile({
@@ -1398,8 +1461,9 @@ export class GameSim {
           bounces: extraBounce,
           knockback: def.knockback,
           hitIds: [],
-          color: p.fireBulletsTimer > 0 ? '#ff6a1a' : (bolt.color ?? def.color),
+          color: burning ? FIRE_BULLETS_COLOR : (bolt.color ?? def.color),
           size: bolt.size,
+          fromMuzzle: true,
         });
       }
     } else {
@@ -1501,7 +1565,7 @@ export class GameSim {
           bounces: projBounces,
           knockback: def.knockback,
           hitIds: [],
-          color: p.fireBulletsTimer > 0 ? '#ff6a1a' : def.color,
+          color: burning ? FIRE_BULLETS_COLOR : def.color,
           size: def.size,
           explodeRadius: projExplode,
           leaveHazard: projHazard,
@@ -1523,12 +1587,13 @@ export class GameSim {
           drag: projDrag,
           clusterCount: def.special === 'cluster_mortar' ? 5 : undefined,
           isConcussion: isConcuss || undefined,
+          fromMuzzle: true,
         });
 
         // Llamatron Three-Way temporary powerup overlay (adds 2 flanking bolts per shot)
-        if (p.threeWayTimer > 0 && i === 0) {
+        if (threeWay && i === 0) {
           for (let side = -1; side <= 1; side += 2) {
-            const sideA = p.aimAngle + side * 0.22;
+            const sideA = p.aimAngle + side * THREE_WAY.angle;
             const sideSpd = isMortar ? speed : def.projectileSpeed * projSpeedMult;
             this.spawnProjectile({
               owner: 'player',
@@ -1539,14 +1604,14 @@ export class GameSim {
               vx: Math.cos(sideA) * sideSpd,
               vy: Math.sin(sideA) * sideSpd,
               radius: def.size,
-              damage: baseDamage * 0.78,
+              damage: baseDamage * THREE_WAY.damageMult,
               life,
               maxLife: life,
               pierce: def.pierce + (def.damageType === 'bullet' || def.damageType === 'laser' ? extraPierce : 0),
               bounces: projBounces,
-              knockback: def.knockback * 0.85,
+              knockback: def.knockback * THREE_WAY.knockbackMult,
               hitIds: [],
-              color: p.fireBulletsTimer > 0 ? '#ff6a1a' : '#22f3ff',
+              color: burning ? FIRE_BULLETS_COLOR : THREE_WAY.color,
               size: Math.max(3, def.size * 0.92),
               explodeRadius:
                 def.special === 'napalm'
@@ -1571,6 +1636,7 @@ export class GameSim {
               isLobbed: isMortar || undefined,
               drag: projDrag,
               isConcussion: isConcuss || undefined,
+              fromMuzzle: true,
             });
           }
         }
@@ -1592,6 +1658,7 @@ export class GameSim {
     my: number,
     angle: number,
     damage: number,
+    damageType: DamageType,
     color: string,
     knockback: number
   ): void {
@@ -1627,19 +1694,23 @@ export class GameSim {
     const capDamage = damage * 2.4;
     for (const e of hitList) {
       if (e.hp <= 0) continue;
-      this.damageEnemy(e, poolDamage, 'laser', Math.cos(angle) * knockback, Math.sin(angle) * knockback);
+      this.damageEnemy(e, poolDamage, damageType, Math.cos(angle) * knockback, Math.sin(angle) * knockback);
       if (e.hp <= 0) {
         poolDamage = Math.min(capDamage, poolDamage + damage * 0.25);
       }
     }
   }
 
+  /** `struck` is shared by all chains of one shot, so side chains spread to enemies not hit yet. */
   private fireChainLightning(
     mx: number,
     my: number,
     angle: number,
     damage: number,
-    maxJumps: number
+    maxJumps: number,
+    damageType: DamageType,
+    color: string,
+    struck: Set<number>
   ): void {
     const range = 340;
     const jumpRange = 200;
@@ -1651,20 +1722,20 @@ export class GameSim {
     const ax = Math.cos(angle);
     const ay = Math.sin(angle);
     for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
       const dx = e.x - mx;
       const dy = e.y - my;
       const d = Math.hypot(dx, dy);
       if (d > range) continue;
       const dot = (dx * ax + dy * ay) / Math.max(1, d);
       const penalty = dot > 0.3 ? 1 - dot * 0.55 : 2.2;
-      const score = d * penalty;
+      const score = d * penalty + (struck.has(e.id) ? range : 0);
       if (score < bestScore) {
         bestScore = score;
         currentTarget = e;
       }
     }
 
-    const color = DAMAGE_TYPE_DEFS.lightning.color;
     if (!currentTarget) {
       // Visual fizzle arc
       const ex = mx + ax * 150;
@@ -1683,17 +1754,18 @@ export class GameSim {
 
     while (currentTarget && jumpsRemaining > 0) {
       hit.add(currentTarget.id);
+      struck.add(currentTarget.id);
       const pts = this.buildArcPoints(cx, cy, currentTarget.x, currentTarget.y, 5);
       this.lightningArcs.push({ id: this.nextId++, points: pts, color, life: 0.18, maxLife: 0.18 });
       this.emit({ type: 'lightning', points: pts, color });
 
-      // Electrolysis combo grants +1 extra jump!
+      // Acid conducts: +1 extra jump!
       const hadAcid = currentTarget.acidTimer > 0;
       if (hadAcid) jumpsRemaining++;
 
       const nextCx = currentTarget.x;
       const nextCy = currentTarget.y;
-      this.damageEnemy(currentTarget, dmg, 'lightning', 0, 0);
+      this.damageEnemy(currentTarget, dmg, damageType, 0, 0);
 
       cx = nextCx;
       cy = nextCy;
@@ -1701,12 +1773,14 @@ export class GameSim {
       jumpsRemaining--;
 
       let nextTarget: EnemyState | null = null;
-      let nextBest = jumpRange * jumpRange;
+      let nextBest = Infinity;
       for (const e of this.enemies) {
         if (hit.has(e.id) || e.hp <= 0) continue;
         const d2 = distSq(cx, cy, e.x, e.y);
-        if (d2 < nextBest) {
-          nextBest = d2;
+        if (d2 >= jumpRange * jumpRange) continue;
+        const score = d2 + (struck.has(e.id) ? jumpRange * jumpRange : 0);
+        if (score < nextBest) {
+          nextBest = score;
           nextTarget = e;
         }
       }
@@ -1907,6 +1981,7 @@ export class GameSim {
       pr.drag = spec.drag;
       pr.clusterCount = spec.clusterCount;
       pr.isConcussion = spec.isConcussion;
+      pr.fromMuzzle = spec.fromMuzzle;
       pr.dead = false;
     } else {
       const hitIdsCopy: number[] = [];
@@ -1952,6 +2027,7 @@ export class GameSim {
         drag: spec.drag,
         clusterCount: spec.clusterCount,
         isConcussion: spec.isConcussion,
+        fromMuzzle: spec.fromMuzzle,
         dead: false,
       };
     }
@@ -2153,7 +2229,7 @@ export class GameSim {
     }
 
     // Crimsonland-style Quest early wave acceleration when arena is cleared
-    if (this.mode === 'quest' && this.enemies.length === 0 && this.levelTime >= 1.5 && !this.allSpawnsDone()) {
+    if (this.mode === 'quest' && this.onlyMinesLeft() && this.levelTime >= 1.5 && !this.allSpawnsDone()) {
       this.questIdleClearTimer += dt;
       if (this.questIdleClearTimer >= 2.0) {
         let minDelay = Infinity;
@@ -2955,23 +3031,13 @@ export class GameSim {
         }
       }
 
-      if (hitWall || pr.life <= 0) {
-        pr.dead = true;
-        if (pr.isPlasmaCannon && pr.owner === 'player') {
-          this.triggerPlasmaCannonBurst(pr);
-        } else if (pr.isStormOrb && pr.owner === 'player') {
-          this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.3), pr.damage * 1.6);
-        } else if (pr.empPulse && pr.owner === 'player') {
-          this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 118, pr.damage);
-        } else if (pr.explodeRadius && pr.owner === 'player') {
-          this.triggerProjectileExplosion(pr);
-        } else if (pr.leaveHazard === 'timeslow' && pr.owner === 'player') {
-          this.spawnHazard('timeslow', pr.x, pr.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
-        }
-        continue;
-      }
+      const expired = hitWall || pr.life <= 0;
 
       if (pr.owner === 'enemy') {
+        if (expired) {
+          pr.dead = true;
+          continue;
+        }
         const hitR = pr.radius + p.radius;
         if (distSq(pr.x, pr.y, p.x, p.y) <= hitR * hitR) {
           pr.dead = true;
@@ -2981,143 +3047,189 @@ export class GameSim {
       }
 
       // Lobbed mortar shells fly OVER ground enemies and Cruise Missiles until detonation
-      if (pr.isLobbed) continue;
+      if (!pr.isLobbed) this.sweepPlayerProjectile(pr);
+      pr.fromMuzzle = undefined;
 
-      // Player projectiles can shoot down Brain Cruise Missiles for +50 score
-      let shotMissile = false;
-      if (this.cruiseMissileScratch.length > 0) {
-        for (let m = 0; m < this.cruiseMissileScratch.length; m++) {
-          const cm = this.cruiseMissileScratch[m]!;
-          if (cm.dead) continue;
-          const hitR = pr.radius + cm.radius + 6;
-          if (distSq(pr.x, pr.y, cm.x, cm.y) <= hitR * hitR) {
-            cm.dead = true;
-            p.score += 50;
-            this.spawnShockwave(cm.x, cm.y, 26, 0.015, '#ff2a6d', false);
-            if (pr.pierce > 0) {
-              pr.pierce--;
-            } else {
-              pr.dead = true;
-              shotMissile = true;
-              break;
-            }
-          }
-        }
-      }
-      if (shotMissile) continue;
-
-      // Player projectile hits enemies (spatial grid query: O(local cell density) instead of O(P*E))
-      const candidates = this.queryEnemiesInCircle(pr.x, pr.y, pr.radius + 48, this.projQueryScratch);
-      for (let j = 0; j < candidates.length; j++) {
-        const e = candidates[j]!;
-        if (e.hp <= 0 || pr.hitIds.includes(e.id)) continue;
-        const hitR = pr.radius + e.radius;
-        if (distSq(pr.x, pr.y, e.x, e.y) <= hitR * hitR) {
-          pr.hitIds.push(e.id);
-
-          if (pr.empPulse) {
-            pr.dead = true;
-            this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 96, pr.damage);
-            break;
-          }
-          if (pr.explodeRadius) {
-            pr.dead = true;
-            this.triggerProjectileExplosion(pr);
-            break;
-          }
-
-          const len = Math.hypot(pr.vx, pr.vy) || 1;
-          const isBladeFinisher = Boolean(pr.isBlade && pr.pierce === 0);
-          const hitDmg = isBladeFinisher ? pr.damage * 3.2 : pr.damage;
-          this.damageEnemy(
-            e,
-            hitDmg,
-            pr.damageType,
-            (pr.vx / len) * pr.knockback,
-            (pr.vy / len) * pr.knockback,
-            false,
-            isBladeFinisher
-          );
-
-          // Ion blast splash (Ion Rifle / Ion Minigun / Ion Cannon / Ion Shotgun)
-          if (pr.ionBlastRadius && pr.ionBlastRadius > 0) {
-            this.triggerIonSplash(
-              pr.x,
-              pr.y,
-              pr.ionBlastRadius,
-              pr.damage * 0.45,
-              pr.weaponId === 'ion_cannon'
-            );
-          }
-
-          // Plasma Cannon bursts into a 12-bolt radial plasma ring on hit
-          if (pr.isPlasmaCannon) {
-            this.triggerPlasmaCannonBurst(pr, e.id);
-            pr.dead = true;
-            break;
-          }
-
-          // Poison Bullets: 1-in-6 chance on hit to inflict stacking venom DoT (bio only)
-          if (e.hp > 0 && canBePoisoned(e.tags) && this.perkLevel('poison_bullets') > 0 && this.rng.chance(1 / 6)) {
-            e.poisonTimer = Math.max(e.poisonTimer, 4.5);
-            e.poisonStacks = Math.min(5, e.poisonStacks + 1);
-          }
-
-          // Shrinkifier 5K: visually & physically shrinks non-boss enemies; tiny foes pop!
-          if (pr.isShrink && e.hp > 0 && !e.tags.includes('boss')) {
-            e.scale = Math.max(0.32, e.scale * 0.74);
-            e.radius = Math.max(5, Math.round(ENEMY_DEFS[e.type].radius * e.scale));
-            if (e.scale < 0.45) {
-              this.emit({ type: 'shrink_pop', x: e.x, y: e.y });
-              this.killEnemy(e, 'timeslow');
-            }
-          }
-
-          // Splitter Gun: splits into two angled daughter bolts (up to generation 2)
-          if (pr.splitGen !== undefined && pr.splitGen < 2) {
-            const baseA = Math.atan2(pr.vy, pr.vx);
-            const spd = Math.hypot(pr.vx, pr.vy) || 640;
-            for (let sgn = -1; sgn <= 1; sgn += 2) {
-              const na = baseA + sgn * 0.49; // ±28°
-              this.spawnProjectile({
-                owner: 'player',
-                weaponId: pr.weaponId,
-                damageType: pr.damageType,
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(na) * spd,
-                vy: Math.sin(na) * spd,
-                radius: Math.max(3, pr.radius * 0.85),
-                damage: pr.damage * 0.72,
-                life: 0.65,
-                maxLife: 0.65,
-                pierce: 0,
-                bounces: pr.bounces,
-                knockback: pr.knockback * 0.7,
-                hitIds: [e.id],
-                color: '#f9a8d4',
-                size: Math.max(3, pr.size * 0.82),
-                splitGen: pr.splitGen + 1,
-              });
-            }
-          }
-
-          if (pr.leaveHazard === 'acid') {
-            this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.25), 'player');
-          } else if (pr.leaveHazard === 'timeslow') {
-            this.spawnHazard('timeslow', e.x, e.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
-          }
-
-          if (pr.pierce > 0) {
-            pr.pierce--;
-          } else {
-            pr.dead = true;
-            break;
-          }
+      if (expired && !pr.dead) {
+        pr.dead = true;
+        if (pr.isPlasmaCannon) {
+          this.triggerPlasmaCannonBurst(pr);
+        } else if (pr.isStormOrb) {
+          this.triggerEmpExplosion(pr.x, pr.y, 125 * (1 + this.perkLevel('emp_overcharge') * 0.3), pr.damage * 1.6);
+        } else if (pr.empPulse) {
+          this.triggerEmpExplosion(pr.x, pr.y, pr.explodeRadius ?? 118, pr.damage, pr.damageType === 'fire');
+        } else if (pr.explodeRadius) {
+          this.triggerProjectileExplosion(pr);
+        } else if (pr.leaveHazard === 'timeslow') {
+          this.spawnHazard('timeslow', pr.x, pr.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
         }
       }
     }
     this.compactProjectiles();
+  }
+
+  /**
+   * Hits everything a player shot passed through this step, nearest first. Testing only the end
+   * position lets fast shots skip small enemies, and lets every shot skip enemies standing between
+   * the player and the muzzle, so a fresh shot's path starts at the player's centre.
+   */
+  private sweepPlayerProjectile(pr: ProjectileState): void {
+    const p = this.player;
+    const fromX = pr.fromMuzzle ? p.x : pr.prevX;
+    const fromY = pr.fromMuzzle ? p.y : pr.prevY;
+    const segX = pr.x - fromX;
+    const segY = pr.y - fromY;
+    const segLenSq = segX * segX + segY * segY;
+
+    // Player projectiles can shoot down Brain Cruise Missiles for +50 score
+    for (let m = 0; m < this.cruiseMissileScratch.length; m++) {
+      const cm = this.cruiseMissileScratch[m]!;
+      if (cm.dead) continue;
+      const hitR = pr.radius + cm.radius + 6;
+      if (pointToSegDistSq(cm.x, cm.y, fromX, fromY, pr.x, pr.y) <= hitR * hitR) {
+        cm.dead = true;
+        p.score += 50;
+        this.spawnShockwave(cm.x, cm.y, 26, 0.015, '#ff2a6d', false);
+        if (pr.pierce > 0) {
+          pr.pierce--;
+        } else {
+          pr.dead = true;
+          return;
+        }
+      }
+    }
+
+    // Spatial grid query: O(local cell density) instead of O(P*E)
+    const candidates = this.queryEnemiesInCircle(
+      fromX + segX * 0.5,
+      fromY + segY * 0.5,
+      pr.radius + 48 + Math.sqrt(segLenSq) * 0.5,
+      this.projQueryScratch
+    );
+    while (!pr.dead) {
+      let target: EnemyState | null = null;
+      let targetT = Infinity;
+      for (let j = 0; j < candidates.length; j++) {
+        const e = candidates[j]!;
+        if (e.hp <= 0 || pr.hitIds.includes(e.id)) continue;
+        const t = segLenSq > 0 ? clamp(((e.x - fromX) * segX + (e.y - fromY) * segY) / segLenSq, 0, 1) : 0;
+        const hitR = pr.radius + e.radius;
+        if (t < targetT && distSq(fromX + segX * t, fromY + segY * t, e.x, e.y) <= hitR * hitR) {
+          target = e;
+          targetT = t;
+        }
+      }
+      if (!target) return;
+      this.hitEnemyWithProjectile(pr, target, fromX + segX * targetT, fromY + segY * targetT);
+    }
+  }
+
+  /** Applies one shot's direct hit. `pathX/pathY` is where its path came closest to the enemy. */
+  private hitEnemyWithProjectile(pr: ProjectileState, e: EnemyState, pathX: number, pathY: number): void {
+    pr.hitIds.push(e.id);
+
+    // Blasts go off where the shot ended up, unless it had already flown past the enemy
+    const hitR = pr.radius + e.radius;
+    const overlapsEnd = distSq(pr.x, pr.y, e.x, e.y) <= hitR * hitR;
+    const hitX = overlapsEnd ? pr.x : pathX;
+    const hitY = overlapsEnd ? pr.y : pathY;
+
+    if (pr.empPulse) {
+      pr.dead = true;
+      this.triggerEmpExplosion(hitX, hitY, pr.explodeRadius ?? 96, pr.damage, pr.damageType === 'fire');
+      return;
+    }
+    if (pr.explodeRadius) {
+      pr.dead = true;
+      pr.x = hitX;
+      pr.y = hitY;
+      this.triggerProjectileExplosion(pr);
+      return;
+    }
+
+    const len = Math.hypot(pr.vx, pr.vy) || 1;
+    const isBladeFinisher = Boolean(pr.isBlade && pr.pierce === 0);
+    const hitDmg = isBladeFinisher ? pr.damage * 3.2 : pr.damage;
+    this.damageEnemy(
+      e,
+      hitDmg,
+      pr.damageType,
+      (pr.vx / len) * pr.knockback,
+      (pr.vy / len) * pr.knockback,
+      false,
+      isBladeFinisher
+    );
+
+    // Ion blast splash (Ion Rifle / Ion Minigun / Ion Cannon / Ion Shotgun)
+    if (pr.ionBlastRadius && pr.ionBlastRadius > 0) {
+      this.triggerIonSplash(hitX, hitY, pr.ionBlastRadius, pr.damage * 0.45, pr.weaponId === 'ion_cannon');
+    }
+
+    // Plasma Cannon bursts into a 12-bolt radial plasma ring on hit
+    if (pr.isPlasmaCannon) {
+      pr.dead = true;
+      pr.x = hitX;
+      pr.y = hitY;
+      this.triggerPlasmaCannonBurst(pr, e.id);
+      return;
+    }
+
+    // Poison Bullets: 1-in-6 chance on hit to inflict stacking venom DoT (bio only)
+    if (e.hp > 0 && canBePoisoned(e.tags) && this.perkLevel('poison_bullets') > 0 && this.rng.chance(1 / 6)) {
+      e.poisonTimer = Math.max(e.poisonTimer, 4.5);
+      e.poisonStacks = Math.min(5, e.poisonStacks + 1);
+    }
+
+    // Shrinkifier 5K: visually & physically shrinks non-boss enemies; tiny foes pop!
+    if (pr.isShrink && e.hp > 0 && !e.tags.includes('boss')) {
+      e.scale = Math.max(0.32, e.scale * 0.74);
+      e.radius = Math.max(5, Math.round(ENEMY_DEFS[e.type].radius * e.scale));
+      if (e.scale < 0.45) {
+        this.emit({ type: 'shrink_pop', x: e.x, y: e.y });
+        this.killEnemy(e, 'timeslow');
+      }
+    }
+
+    // Splitter Gun: splits into two angled daughter bolts (up to generation 2)
+    if (pr.splitGen !== undefined && pr.splitGen < 2) {
+      const baseA = Math.atan2(pr.vy, pr.vx);
+      const spd = Math.hypot(pr.vx, pr.vy) || 640;
+      for (let sgn = -1; sgn <= 1; sgn += 2) {
+        const na = baseA + sgn * 0.49; // ±28°
+        this.spawnProjectile({
+          owner: 'player',
+          weaponId: pr.weaponId,
+          damageType: pr.damageType,
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(na) * spd,
+          vy: Math.sin(na) * spd,
+          radius: Math.max(3, pr.radius * 0.85),
+          damage: pr.damage * 0.72,
+          life: 0.65,
+          maxLife: 0.65,
+          pierce: 0,
+          bounces: pr.bounces,
+          knockback: pr.knockback * 0.7,
+          hitIds: [e.id],
+          color: '#f9a8d4',
+          size: Math.max(3, pr.size * 0.82),
+          splitGen: pr.splitGen + 1,
+        });
+      }
+    }
+
+    if (pr.leaveHazard === 'acid') {
+      this.spawnHazard('acid', e.x, e.y, 44, 3.8, 22 * (1 + this.perkLevel('toxic_avenger') * 0.25), 'player');
+    } else if (pr.leaveHazard === 'timeslow') {
+      this.spawnHazard('timeslow', e.x, e.y, 96, 4.2 + this.perkLevel('chrono_mastery') * 1.5, 0, 'player');
+    }
+
+    if (pr.pierce > 0) {
+      pr.pierce--;
+    } else {
+      pr.dead = true;
+    }
   }
 
   private triggerPlasmaCannonBurst(pr: ProjectileState, excludeEnemyId?: number): void {
@@ -3208,11 +3320,12 @@ export class GameSim {
     }
   }
 
-  private triggerEmpExplosion(x: number, y: number, radius: number, damage: number): void {
+  private triggerEmpExplosion(x: number, y: number, radius: number, damage: number, burning = false): void {
     this.spawnShockwave(x, y, radius, 0.032, DAMAGE_TYPE_DEFS.emp.color, true);
     this.emit({ type: 'explosion', x, y, radius, damageType: 'emp' });
     const r2 = radius * radius;
     const stunBonus = 1 + this.perkLevel('emp_overcharge') * 0.3;
+    const caught: EnemyState[] = [];
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       if (i >= this.enemies.length) continue;
       const e = this.enemies[i]!;
@@ -3224,9 +3337,16 @@ export class GameSim {
         const dx = e.x - x;
         const dy = e.y - y;
         const d = Math.hypot(dx, dy) || 1;
+        if (burning) caught.push(e);
         this.damageEnemy(e, damage, 'emp', (dx / d) * 120, (dy / d) * 120);
       }
     }
+    if (!burning) return;
+
+    // A separate pass, because fire combos can blow up neighbours and so change `this.enemies`
+    this.spawnShockwave(x, y, radius * 0.8, 0.02, FIRE_BULLETS_COLOR, false);
+    this.emit({ type: 'explosion', x, y, radius: radius * 0.8, damageType: 'fire' });
+    for (const e of caught) this.damageEnemy(e, damage * BURNING_EMP_FIRE_MULT, 'fire', 0, 0);
   }
 
   private triggerProjectileExplosion(pr: ProjectileState): void {
@@ -3460,7 +3580,7 @@ export class GameSim {
       }
     }
 
-    const applied = Math.min(e.hp, Math.max(1, dmg));
+    const applied = Math.min(e.hp, dmg);
     e.hp -= dmg;
     e.hitFlash = 0.08;
     e.lastDamageType = damageType;
@@ -4730,6 +4850,7 @@ export class GameSim {
 
   private hurtPlayer(rawAmount: number, source: DamageSource, isMelee = false): void {
     const p = this.player;
+    if (this.phase === 'level_clear') return; // the sector is already won
     if (p.invulnTimer > 0 || p.hp <= 0 || p.deathClockTimer > 0) return;
 
     if (isMelee) {
@@ -4832,12 +4953,12 @@ export class GameSim {
         if (p.telekineticTimer >= 0.55) {
           p.telekineticTargetId = null;
           p.telekineticTimer = 0;
+          this.pickups.splice(aimedPkIdx, 1);
           if (targetPk.kind === 'xp') {
             this.grantXp(targetPk.xpValue ?? 10);
           } else if (targetPk.kind === 'powerup' && targetPk.powerupId) {
             this.collectPowerup(targetPk.powerupId, targetPk.x, targetPk.y);
           }
-          this.pickups.splice(aimedPkIdx, 1);
         }
       } else {
         p.telekineticTargetId = null;
@@ -4848,6 +4969,8 @@ export class GameSim {
       p.telekineticTimer = 0;
     }
 
+    // Always remove a pickup before applying its effect: the effect can kill enemies, whose drops
+    // evict old gems at MAX_PICKUPS and shift every index after them.
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const pk = this.pickups[i]!;
       pk.bobPhase += dt * 4.2;
@@ -4870,8 +4993,8 @@ export class GameSim {
           }
         }
         if (pk.volatileTimer <= 0 || hitEnemy) {
-          this.detonateVolatileWeapon(pk);
           this.pickups.splice(i, 1);
+          this.detonateVolatileWeapon(pk);
           continue;
         }
       }
@@ -4896,14 +5019,14 @@ export class GameSim {
       const d2 = distSq(pk.x, pk.y, p.x, p.y);
 
       if (pk.kind === 'xp' && d2 <= touchR * touchR) {
-        this.grantXp(pk.xpValue ?? 10);
         this.pickups.splice(i, 1);
+        this.grantXp(pk.xpValue ?? 10);
         continue;
       }
 
       if (pk.kind === 'powerup' && pk.powerupId && d2 <= touchR * touchR) {
-        this.collectPowerup(pk.powerupId, pk.x, pk.y);
         this.pickups.splice(i, 1);
+        this.collectPowerup(pk.powerupId, pk.x, pk.y);
         continue;
       }
 
@@ -4917,8 +5040,8 @@ export class GameSim {
           }
           p.nearbyWeaponPickupId = pk.id;
         } else if (d2 <= interactR * interactR && p.nearbyWeaponPickupId === null) {
-          // Only mark swap prompt if all slots full
-          if (p.slots.every((s) => s !== null)) {
+          // Only offer a swap when all slots are full and it isn't a gun we already carry
+          if (p.slots.every((s) => s !== null && s.weaponId !== pk.weaponId)) {
             p.nearbyWeaponPickupId = pk.id;
           }
         }
@@ -4974,7 +5097,7 @@ export class GameSim {
     const emptyIdx = p.slots.findIndex((s) => s === null);
     if (emptyIdx >= 0) {
       const slot = this.makeWeaponSlot(weaponId);
-      if (clip !== undefined && clip > 0) slot.clip = Math.min(slot.maxClip, clip);
+      this.restoreClip(slot, clip);
       p.slots[emptyIdx] = slot;
       // Auto-equip if upgrade over pulse_pistol
       if (WEAPON_DEFS[weaponId].tier > WEAPON_DEFS[this.getActiveSlot().weaponId].tier) {
@@ -5237,12 +5360,11 @@ export class GameSim {
         return true;
       }
     } else if (perkId === 'random_weapon') {
-      const curWeapon = this.getActiveSlot().weaponId;
       const pool: WeaponId[] = [];
       const allowed = this.unlockedWeapons;
       for (let i = 0; i < ALL_WEAPON_IDS.length; i++) {
         const w = ALL_WEAPON_IDS[i]!;
-        if (w === 'pulse_pistol' || w === curWeapon) continue;
+        if (w === 'pulse_pistol' || p.slots.some((s) => s?.weaponId === w)) continue;
         if (allowed && !allowed.has(w)) continue;
         pool.push(w);
       }
@@ -5261,6 +5383,14 @@ export class GameSim {
           label: WEAPON_DEFS[pick].shortName,
           color: WEAPON_DEFS[pick].color,
         });
+      } else {
+        // Every unlocked gun is already carried: refill them so the pick isn't wasted
+        for (const s of p.slots) {
+          if (!s) continue;
+          s.clip = s.maxClip;
+          s.reloadTimer = 0;
+        }
+        this.emit({ type: 'pickup', x: p.x, y: p.y, kind: 'weapon', label: 'FULL AMMO', color: '#ffe875' });
       }
     } else if (perkId === 'infernal_contract') {
       p.xpLevel += 3;

@@ -200,7 +200,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: 'Elemental Catalyst',
     tag: 'ELEMENT',
     color: '#ff99c8',
-    description: '+30% elemental synergy combo damage & radius.',
+    description: '+35% synergy combo damage & +30% radius.',
     maxStacks: 1,
     weight: 8,
     botPriority: 79,

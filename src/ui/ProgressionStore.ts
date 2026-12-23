@@ -180,11 +180,6 @@ export class ProgressionStore {
     this.save();
   }
 
-  public resetProgress(): void {
-    this.data = emptyData();
-    this.save();
-  }
-
   public getStats(): {
     questsDone: number;
     totalQuests: number;

@@ -22,6 +22,20 @@ function emptyBoard(): HighScoreBoard {
   return { campaign: [], survival: [] };
 }
 
+/** Stored data can be edited or damaged, and one bad entry would otherwise break sorting or rendering. */
+function isHighScoreEntry(value: unknown): value is HighScoreEntry {
+  if (typeof value !== 'object' || value === null) return false;
+  const e = value as Record<string, unknown>;
+  return (
+    ['score', 'duration', 'level', 'kills', 'rescues'].every((k) => Number.isFinite(e[k])) &&
+    typeof e.date === 'string'
+  );
+}
+
+function readEntries(list: unknown): HighScoreEntry[] {
+  return Array.isArray(list) ? list.filter(isHighScoreEntry).slice(0, MAX_ENTRIES) : [];
+}
+
 export function formatTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
@@ -42,10 +56,10 @@ export class HighScoreStore {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return emptyBoard();
-      const parsed = JSON.parse(raw) as Partial<HighScoreBoard>;
+      const parsed = JSON.parse(raw) as Partial<Record<ScoreMode, unknown>> | null;
       return {
-        campaign: Array.isArray(parsed.campaign) ? parsed.campaign.slice(0, MAX_ENTRIES) : [],
-        survival: Array.isArray(parsed.survival) ? parsed.survival.slice(0, MAX_ENTRIES) : [],
+        campaign: readEntries(parsed?.campaign),
+        survival: readEntries(parsed?.survival),
       };
     } catch {
       return emptyBoard();

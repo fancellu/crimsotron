@@ -1,16 +1,15 @@
 import { MusicSequencer } from './audio/MusicSequencer';
 import { SynthAudio } from './audio/SynthAudio';
+import { GameSession } from './game/GameSession';
 import { InputManager } from './input/InputManager';
 import { TouchOverlay } from './input/TouchOverlay';
 import { WebGLRenderer } from './render/WebGLRenderer';
-import { BOT_PROFILES, BalanceBot } from './sim/bot/BalanceBot';
 import { PERK_DEFS } from './sim/data/perks';
 import { getNextQuest, getQuestById } from './sim/data/quests';
 import { WEAPON_DEFS } from './sim/data/weapons';
-import { GameSim } from './sim/GameSim';
+import type { GameSim } from './sim/GameSim';
 import {
   CAMPAIGN_LEVELS,
-  FIXED_DT,
   type GameMode,
   type PerkId,
   type PlayerAvatar,
@@ -45,24 +44,35 @@ const progression = new ProgressionStore();
 let playerAvatar: PlayerAvatar = loadAvatar();
 let previousScreenBeforeScores: ScreenState = 'title';
 let previousScreenBeforeUnlocks: ScreenState = 'paused';
-let currentQuestId = '1.1';
 
-const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-const renderer = new WebGLRenderer(canvas);
+const renderer = new WebGLRenderer(document.getElementById('game-canvas') as HTMLCanvasElement);
 const audio = new SynthAudio();
 const music = new MusicSequencer(audio);
 
-let screen: ScreenState = 'title';
 let lastActiveOverlayId: string | null = null;
-let botDemoActive = true; // Title screen runs Live Bot Attract Mode!
-let sim = new GameSim({ seed: Date.now() & 0xfffffff, mode: 'campaign' });
-let demoBot = new BalanceBot(BOT_PROFILES.expert!, Date.now() & 0xfffffff);
-let paused = false;
-let accumulator = 0;
-let currentMode: GameMode = 'campaign';
+
+const params = new URLSearchParams(window.location.search);
+const paramHoldPerk = params.get('holdPerk') === '1';
+
+const session = new GameSession(
+  {
+    sampleInput: (dt) => input.sample(dt, (nx, ny) => renderer.scene.screenToWorld(nx, ny)),
+    dispatchEvents: (events) => dispatchSimEvents(events),
+    setMusicPlaying: (playing) => music.setPlaying(playing),
+    resetVisuals: (themeIndex) => renderer.scene.resetForNewLevel(themeIndex),
+    showRunResult: (result) => hud.setRunResult(result),
+    highScores,
+    progression,
+  },
+  paramHoldPerk
+);
 
 renderer.scene.playerAvatar = playerAvatar;
-renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
+renderer.scene.resetForNewLevel(session.sim.levelDef.themeIndex);
+renderer.onContextLost = () => {
+  // Nothing can be drawn until the browser hands the GPU context back, so don't let the player die blind
+  if (session.screen === 'playing') session.pause();
+};
 
 function syncSettings(): void {
   hud.updateSettingsLabels(
@@ -74,11 +84,9 @@ function syncSettings(): void {
   );
 }
 
-const params = new URLSearchParams(window.location.search);
 const paramBot = params.get('bot') === '1';
 const rawLevel = Number(params.get('level') ?? '0');
 const paramLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(CAMPAIGN_LEVELS, Math.floor(rawLevel)) : 1;
-const paramHoldPerk = params.get('holdPerk') === '1';
 const rawAvatar = params.get('avatar');
 if (rawAvatar === 'llama' || rawAvatar === 'soldier') {
   playerAvatar = rawAvatar;
@@ -91,12 +99,12 @@ if (rawCrt === '0' || rawCrt === '1' || rawCrt === '2') {
 const paramWeapons: WeaponId[] = (params.get('weapons') ?? '')
   .split(',')
   .map((s) => s.trim())
-  .filter((s): s is WeaponId => s in WEAPON_DEFS)
+  .filter((s): s is WeaponId => Object.hasOwn(WEAPON_DEFS, s))
   .slice(0, 3);
 const paramPerks: PerkId[] = (params.get('perks') ?? '')
   .split(',')
   .map((s) => s.trim())
-  .filter((s): s is PerkId => s in PERK_DEFS);
+  .filter((s): s is PerkId => Object.hasOwn(PERK_DEFS, s));
 
 function equipDemoLoadout(targetSim: GameSim, level: number): void {
   const p = targetSim.player;
@@ -162,103 +170,26 @@ function equipDemoLoadout(targetSim: GameSim, level: number): void {
 function dispatchSimEvents(events: readonly SimEvent[]): void {
   if (events.length === 0) return;
   renderer.scene.ingestEvents(events);
-  if (screen !== 'title') {
+  if (session.screen !== 'title') {
     audio.handleEvents(events);
   }
   for (const ev of events) {
-    if (ev.type === 'wave_start' && screen !== 'title') {
+    if (ev.type === 'wave_start' && session.screen !== 'title') {
       hud.showBanner(`SECTOR ${ev.level}`, ev.name, 2.4, ev.isBoss);
-    } else if (ev.type === 'player_hurt' && screen !== 'title' && !botDemoActive) {
+    } else if (ev.type === 'player_hurt' && session.screen !== 'title' && !session.botDemoActive) {
       input.triggerRumble(ev.shielded ? 0.35 : 0.75, 130);
-    } else if (ev.type === 'shockwave' && ev.emp && screen !== 'title' && !botDemoActive) {
+    } else if (ev.type === 'shockwave' && ev.emp && session.screen !== 'title' && !session.botDemoActive) {
       input.triggerRumble(0.45, 95);
     }
   }
 }
 
-function syncScreenToSimPhase(): void {
-  // Loop attract mode seamlessly when bot finishes/dies on title screen
-  if (screen === 'title' && (sim.phase === 'game_over' || sim.phase === 'victory')) {
-    const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-    sim = new GameSim({ seed, mode: 'campaign' });
-    sim.clearEvents();
-    demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
-    renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
-  } else if (screen !== 'title') {
-    if (sim.phase === 'awaiting_perk') {
-      screen = 'perk';
-      music.setPlaying(false);
-    } else if (sim.phase === 'victory') {
-      screen = 'victory';
-      music.setPlaying(false);
-      if (!botDemoActive) {
-        if (sim.mode === 'quest') {
-          const res = progression.recordQuestClear(
-            currentQuestId,
-            sim.telemetry.questFinalTime ?? sim.levelTime
-          );
-          hud.setQuestResult(res);
-          hud.setNewRecord(res.isNewBest);
-        } else {
-          const isNew = highScores.record({
-            mode: sim.mode,
-            score: sim.telemetry.score,
-            duration: sim.telemetry.duration,
-            level: sim.telemetry.maxLevel,
-            kills: sim.telemetry.kills,
-            rescues: sim.telemetry.rescues,
-          });
-          hud.setNewRecord(isNew);
-        }
-      }
-    } else if (sim.phase === 'game_over') {
-      screen = 'game_over';
-      music.setPlaying(false);
-      if (!botDemoActive && sim.mode !== 'quest') {
-        const isNew = highScores.record({
-          mode: sim.mode,
-          score: sim.telemetry.score,
-          duration: sim.telemetry.duration,
-          level: sim.telemetry.maxLevel,
-          kills: sim.telemetry.kills,
-          rescues: sim.telemetry.rescues,
-        });
-        hud.setNewRecord(isNew);
-      }
-    } else if (screen === 'perk' && sim.phase === 'playing') {
-      screen = 'playing';
-      music.setPlaying(true);
-    }
-  }
-}
-
 function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?: string): void {
-  currentMode = mode;
-  if (mode === 'quest' && questId) {
-    currentQuestId = questId;
-  }
-  botDemoActive = withBot;
-  paused = false;
-  accumulator = 0;
-  const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-  sim = new GameSim({
-    seed,
-    mode,
-    startLevel,
-    questId: mode === 'quest' ? currentQuestId : undefined,
-    unlockedWeapons: withBot ? undefined : progression.getUnlockedWeapons(),
-    unlockedPerks: withBot ? undefined : progression.getUnlockedPerks(),
-  });
-  sim.clearEvents();
+  session.startRun({ mode, withBot, startLevel, questId });
+  const { sim } = session;
   if (withBot && mode !== 'quest') {
     equipDemoLoadout(sim, startLevel);
   }
-  demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
-  renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
-  screen = 'playing';
-  music.setPlaying(true);
-  hud.setNewRecord(false);
-  hud.setQuestResult(null);
   if (mode === 'quest' && sim.questDef) {
     hud.showBanner(`QUEST ${sim.questDef.id}`, sim.questDef.title, 2.2, sim.levelDef.isBoss);
   } else {
@@ -272,59 +203,38 @@ function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?:
   if (paramHoldPerk && withBot) {
     // Queue a perk pick and open the modal over active Sector combat for preview/screenshots
     setTimeout(() => {
-      if (screen === 'playing' && sim.phase === 'playing') {
-        sim.grantXp(sim.player.nextXp);
-        if (sim.openPerkMenu()) {
-          screen = 'perk';
-          music.setPlaying(false);
-        }
+      if (session.screen === 'playing' && session.sim.phase === 'playing') {
+        session.sim.grantXp(session.sim.player.nextXp);
+        session.openPerkMenu();
       }
     }, 3200);
   }
 }
 
-function returnToTitle(): void {
-  paused = false;
-  accumulator = 0;
-  botDemoActive = true;
-  const seed = (Date.now() ^ 0x51a7) >>> 0;
-  sim = new GameSim({ seed, mode: 'campaign' });
-  demoBot = new BalanceBot(BOT_PROFILES.expert!, seed);
-  renderer.scene.resetForNewLevel(sim.levelDef.themeIndex);
-  screen = 'title';
-  music.setPlaying(false);
-}
-
-const input = new InputManager(canvas, {
+const input = new InputManager(renderer.canvas, {
   onUserGesture: () => {
     audio.unlock();
   },
   onPauseToggle: () => {
-    if (screen === 'playing') {
-      paused = true;
-      screen = 'paused';
-      music.setPlaying(false);
+    if (session.screen === 'playing') {
+      session.pause();
       input.clearMenuQueues();
-    } else if (screen === 'paused') {
-      paused = false;
-      screen = 'playing';
-      music.setPlaying(true);
+    } else if (session.screen === 'paused') {
+      session.resume();
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
-    } else if (screen === 'perk') {
-      sim.closePerkMenu();
-      screen = 'playing';
-      music.setPlaying(true);
+    } else if (session.screen === 'perk') {
+      session.closePerkMenu();
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
-    } else if (screen === 'scores') {
-      screen = previousScreenBeforeScores;
+    } else if (session.screen === 'scores') {
+      session.screen = previousScreenBeforeScores;
       input.clearMenuQueues();
-    } else if (screen === 'quests') {
-      screen = 'title';
+    } else if (session.screen === 'quests') {
+      session.screen = 'title';
       input.clearMenuQueues();
-    } else if (screen === 'unlocks') {
-      screen = previousScreenBeforeUnlocks;
+    } else if (session.screen === 'unlocks') {
+      session.screen = previousScreenBeforeUnlocks;
       input.clearMenuQueues();
     }
   },
@@ -337,10 +247,10 @@ const input = new InputManager(canvas, {
     syncSettings();
   },
   onBotToggle: () => {
-    if (screen === 'title') {
+    if (session.screen === 'title') {
       startNewRun('campaign', true);
-    } else if (screen === 'playing' || screen === 'perk') {
-      botDemoActive = !botDemoActive;
+    } else if (session.screen === 'playing' || session.screen === 'perk') {
+      session.toggleBot();
     }
   },
 });
@@ -357,13 +267,13 @@ const hud = new HudController({
     startNewRun('campaign', true);
   },
   onOpenQuests: () => {
-    const q = getQuestById(currentQuestId);
+    const q = getQuestById(session.questId);
     hud.setQuestTier(q?.major ?? 1);
-    screen = 'quests';
+    session.screen = 'quests';
     input.clearMenuQueues();
   },
   onCloseQuests: () => {
-    screen = 'title';
+    session.screen = 'title';
     input.clearMenuQueues();
   },
   onStartQuest: (questId) => {
@@ -372,12 +282,12 @@ const hud = new HudController({
   },
   onNextQuest: () => {
     audio.unlock();
-    const next = getNextQuest(currentQuestId);
+    const next = getNextQuest(session.questId);
     if (next) {
       startNewRun('quest', false, 1, next.id);
     } else {
       hud.setQuestTier(3);
-      screen = 'quests';
+      session.screen = 'quests';
     }
   },
   onToggleSandbox: () => {
@@ -386,76 +296,68 @@ const hud = new HudController({
     hud.renderUnlocks();
   },
   onOpenUnlocks: () => {
-    previousScreenBeforeUnlocks = screen === 'unlocks' ? previousScreenBeforeUnlocks : screen;
+    previousScreenBeforeUnlocks = session.screen === 'unlocks' ? previousScreenBeforeUnlocks : session.screen;
     hud.renderUnlocks();
-    screen = 'unlocks';
+    session.screen = 'unlocks';
     input.clearMenuQueues();
   },
   onCloseUnlocks: () => {
-    screen = previousScreenBeforeUnlocks;
+    session.screen = previousScreenBeforeUnlocks;
     input.clearMenuQueues();
   },
   onOpenScores: () => {
-    previousScreenBeforeScores = screen === 'scores' ? previousScreenBeforeScores : screen;
-    hud.setScoresMode(currentMode);
-    screen = 'scores';
+    previousScreenBeforeScores = session.screen === 'scores' ? previousScreenBeforeScores : session.screen;
+    hud.setScoresMode(session.mode);
+    session.screen = 'scores';
   },
   onCloseScores: () => {
-    screen = previousScreenBeforeScores;
+    session.screen = previousScreenBeforeScores;
   },
   onOpenPerkMenu: () => {
-    if (screen === 'playing' && sim.openPerkMenu()) {
-      screen = 'perk';
-      music.setPlaying(false);
+    if (session.openPerkMenu()) {
       input.clearMenuQueues();
     }
   },
   onClosePerkMenu: () => {
-    if (screen === 'perk') {
-      sim.closePerkMenu();
-      screen = 'playing';
-      music.setPlaying(true);
+    if (session.screen === 'perk') {
+      session.closePerkMenu();
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.2);
     }
   },
   onResume: () => {
-    if (screen === 'playing') {
-      paused = true;
-      screen = 'paused';
-      music.setPlaying(false);
-    } else if (screen === 'paused') {
-      paused = false;
-      screen = 'playing';
-      music.setPlaying(true);
+    if (session.screen === 'playing') {
+      session.pause();
+    } else if (session.screen === 'paused') {
+      session.resume();
     }
   },
   onRestart: () => {
     audio.unlock();
     startNewRun(
-      currentMode,
-      botDemoActive && screen !== 'game_over' && screen !== 'victory',
+      session.mode,
+      session.botDemoActive && session.screen !== 'game_over' && session.screen !== 'victory',
       1,
-      currentMode === 'quest' ? currentQuestId : undefined
+      session.mode === 'quest' ? session.questId : undefined
     );
   },
-  onReturnTitle: () => returnToTitle(),
+  onReturnTitle: () => session.returnToTitle(),
   onContinueEndless: () => {
     audio.unlock();
     startNewRun('survival', false);
   },
   onSelectPerk: (idx) => {
     input.beginPostMenuGrace(0.22);
-    sim.applyPerkChoice(idx);
-    dispatchSimEvents(sim.takeEvents());
-    syncScreenToSimPhase();
+    session.sim.applyPerkChoice(idx);
+    dispatchSimEvents(session.sim.takeEvents());
+    session.syncScreenToSimPhase();
   },
   onSelectWeaponSlot: (idx) => {
     input.queueWeaponSlot(idx);
   },
   onDropWeapon: () => {
-    if (sim.dropActiveWeapon()) {
-      dispatchSimEvents(sim.takeEvents());
+    if (session.sim.dropActiveWeapon()) {
+      dispatchSimEvents(session.sim.takeEvents());
     }
   },
   onToggleTouch: () => {
@@ -467,11 +369,9 @@ const hud = new HudController({
     syncSettings();
   },
   onToggleBot: () => {
-    botDemoActive = !botDemoActive;
-    if (screen === 'paused' && !botDemoActive) {
-      paused = false;
-      screen = 'playing';
-      music.setPlaying(true);
+    session.toggleBot();
+    if (session.screen === 'paused' && !session.botDemoActive) {
+      session.resume();
       input.clearMenuQueues();
       input.beginPostMenuGrace(0.22);
     }
@@ -501,22 +401,18 @@ syncSettings();
 
 const menuNav = new MenuNavigator({
   onCancel: () => {
-    if (screen === 'paused') {
-      paused = false;
-      screen = 'playing';
-      music.setPlaying(true);
+    if (session.screen === 'paused') {
+      session.resume();
       input.beginPostMenuGrace(0.22);
-    } else if (screen === 'perk') {
-      sim.closePerkMenu();
-      screen = 'playing';
-      music.setPlaying(true);
+    } else if (session.screen === 'perk') {
+      session.closePerkMenu();
       input.beginPostMenuGrace(0.22);
-    } else if (screen === 'scores') {
-      screen = previousScreenBeforeScores;
-    } else if (screen === 'quests') {
-      screen = 'title';
-    } else if (screen === 'unlocks') {
-      screen = previousScreenBeforeUnlocks;
+    } else if (session.screen === 'scores') {
+      session.screen = previousScreenBeforeScores;
+    } else if (session.screen === 'quests') {
+      session.screen = 'title';
+    } else if (session.screen === 'unlocks') {
+      session.screen = previousScreenBeforeUnlocks;
     }
   },
   onActivate: () => {
@@ -551,69 +447,43 @@ function frame(now: number): void {
   const rawDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
 
-  const shouldStepSim =
-    !paused &&
-    (screen === 'title' ||
-      screen === 'playing' ||
-      (screen === 'perk' && botDemoActive && !paramHoldPerk));
-  if (shouldStepSim) {
+  if (session.canStep()) {
     // Hitstop briefly freezes sim for crunchy big-hit feel
-    if (renderer.scene.hitstopTimer > 0) {
-      renderer.scene.updateEffects(rawDt, sim);
-    } else {
-      accumulator += rawDt;
-      while (accumulator >= FIXED_DT) {
-        accumulator -= FIXED_DT;
+    if (renderer.scene.hitstopTimer <= 0) session.advance(rawDt);
+    renderer.scene.updateEffects(rawDt, session.sim);
 
-        const isBotTurn = screen === 'title' || (botDemoActive && !(paramHoldPerk && screen === 'perk'));
-        const frameInput = isBotTurn
-          ? demoBot.decide(sim, FIXED_DT)
-          : screen === 'playing'
-            ? input.sample(FIXED_DT, (nx, ny) => renderer.scene.screenToWorld(nx, ny))
-            : demoBot.decide(sim, FIXED_DT);
-
-        // During human perk selection, don't let the bot auto-pick perks; MenuNavigator handles it cleanly!
-        if (screen === 'perk' && (!botDemoActive || paramHoldPerk)) {
-          frameInput.perkChoice = null;
-        }
-
-        const events = sim.step(FIXED_DT, frameInput);
-        dispatchSimEvents(events);
-        sim.clearEvents();
-        syncScreenToSimPhase();
-      }
-      renderer.scene.updateEffects(rawDt, sim);
-    }
-
-    if (screen === 'playing') {
+    if (session.screen === 'playing') {
+      const { sim } = session;
       music.setState(sim.levelNumber, sim.levelDef.isBoss, sim.timeSlowFactor);
     }
   }
 
   // In Bot Demo mode, still poll Gamepad Start so controller users can pause / exit cleanly
-  if (!paused && screen === 'playing' && botDemoActive) {
+  if (session.screen === 'playing' && session.botDemoActive) {
     if (input.pollBotDemoGamepadControl() === 'pause') {
-      paused = true;
-      screen = 'paused';
-      music.setPlaying(false);
+      session.pause();
       input.clearMenuQueues();
     }
   }
 
-  const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
-  renderer.render(sim, screen === 'playing' && !botDemoActive, input.activeDevice, renderAlpha);
+  renderer.render(
+    session.sim,
+    session.screen === 'playing' && !session.botDemoActive,
+    input.activeDevice,
+    session.renderAlpha
+  );
   hud.update(
-    sim,
-    screen,
-    botDemoActive && screen !== 'title',
+    session.sim,
+    session.screen,
+    session.botDemoActive && session.screen !== 'title',
     rawDt,
     input.activeDevice,
     audio.needsUserGesture()
   );
 
   // Universal dialog navigation invariant: EVERY dialog is usable via keyboard & controller
-  if (screen !== 'playing') {
-    const activeOverlay = hud.getActiveOverlayElement(screen);
+  if (session.screen !== 'playing') {
+    const activeOverlay = hud.getActiveOverlayElement(session.screen);
     const activeId = activeOverlay?.id ?? null;
     if (activeId !== lastActiveOverlayId) {
       lastActiveOverlayId = activeId;

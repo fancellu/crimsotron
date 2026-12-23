@@ -1,5 +1,6 @@
 import { ALL_DAMAGE_TYPES } from '../src/sim/types';
 import { runBalanceSuite } from '../src/sim/bot/Runner';
+import { EXPERT_GATE_SEEDS, measureExpertWinRate } from './expertWinRate';
 
 const seeds = Number(process.argv[2] ?? 10);
 console.log(`\n=== CRIMSOTRON BalanceBot Suite (${seeds} seeds/profile) ===\n`);
@@ -54,8 +55,10 @@ if (invariantList.length > 0) {
 if (summaries.casual!.level1ClearRate < 0.9) {
   errors.push(`casual L1 clear rate ${(summaries.casual!.level1ClearRate * 100).toFixed(0)}% < 90%`);
 }
-if (summaries.expert!.winRate < 0.7) {
-  errors.push(`expert win rate ${(summaries.expert!.winRate * 100).toFixed(0)}% < 70%`);
+const expertWinRate = await measureExpertWinRate(EXPERT_GATE_SEEDS);
+console.log(`\nExpert win rate over ${EXPERT_GATE_SEEDS} seeds: ${(expertWinRate * 100).toFixed(1)}%`);
+if (expertWinRate < 0.7) {
+  errors.push(`expert win rate ${(expertWinRate * 100).toFixed(1)}% < 70%`);
 }
 if (!(summaries.expert!.avgScore > summaries.casual!.avgScore && summaries.solid!.avgScore > summaries.casual!.avgScore)) {
   errors.push('Skill gradient check failed (solid/expert should outperform casual)');

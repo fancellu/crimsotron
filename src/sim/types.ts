@@ -287,6 +287,7 @@ export interface PlayerState {
   activeSlot: number;
   dashTimer: number;
   dashCooldown: number;
+  pistolTossCooldown: number;
   dashDirX: number;
   dashDirY: number;
   invulnTimer: number;
@@ -431,6 +432,8 @@ export interface ProjectileState {
   drag?: number;
   clusterCount?: number;
   isConcussion?: boolean;
+  /** Fresh gun shot: its first hit test starts at the player's centre, not the muzzle. */
+  fromMuzzle?: boolean;
   dead: boolean;
 }
 

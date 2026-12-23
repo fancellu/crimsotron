@@ -12,7 +12,6 @@ export interface EnemyDef {
   tags: readonly EnemyTag[];
   color: string;
   secondaryColor: string;
-  contactKnockback: boolean;
 }
 
 export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
@@ -28,7 +27,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot'],
     color: '#ff4d6d',
     secondaryColor: '#ffb703',
-    contactKnockback: true,
   },
   swarmer: {
     id: 'swarmer',
@@ -42,7 +40,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio'],
     color: '#7ae582',
     secondaryColor: '#25a18e',
-    contactKnockback: true,
   },
   hulk: {
     id: 'hulk',
@@ -56,7 +53,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'armored'],
     color: '#94a3b8',
     secondaryColor: '#ef4444',
-    contactKnockback: true,
   },
   electrode: {
     id: 'electrode',
@@ -70,7 +66,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot'],
     color: '#ffde59',
     secondaryColor: '#ff3b30',
-    contactKnockback: false,
   },
   spitter: {
     id: 'spitter',
@@ -84,7 +79,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio'],
     color: '#a3e635',
     secondaryColor: '#d946ef',
-    contactKnockback: true,
   },
   brain: {
     id: 'brain',
@@ -98,7 +92,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot'],
     color: '#e879f9',
     secondaryColor: '#38bdf8',
-    contactKnockback: true,
   },
   prog: {
     id: 'prog',
@@ -112,7 +105,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio'],
     color: '#ff1e56',
     secondaryColor: '#ffac41',
-    contactKnockback: true,
   },
   enforcer: {
     id: 'enforcer',
@@ -126,7 +118,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'shielded'],
     color: '#38bdf8',
     secondaryColor: '#0284c7',
-    contactKnockback: true,
   },
   splitter: {
     id: 'splitter',
@@ -140,7 +131,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio'],
     color: '#c084fc',
     secondaryColor: '#4ade80',
-    contactKnockback: true,
   },
   stalker: {
     id: 'stalker',
@@ -154,7 +144,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot'],
     color: '#22d3ee',
     secondaryColor: '#f43f5e',
-    contactKnockback: true,
   },
   nest: {
     id: 'nest',
@@ -168,7 +157,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio', 'armored'],
     color: '#a855f7',
     secondaryColor: '#facc15',
-    contactKnockback: false,
   },
   spheroid: {
     id: 'spheroid',
@@ -182,7 +170,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'shielded'],
     color: '#ff2a6d',
     secondaryColor: '#ffe875',
-    contactKnockback: true,
   },
   quark: {
     id: 'quark',
@@ -196,7 +183,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'armored'],
     color: '#22f3ff',
     secondaryColor: '#c084fc',
-    contactKnockback: true,
   },
   tank: {
     id: 'tank',
@@ -210,7 +196,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'armored'],
     color: '#fb923c',
     secondaryColor: '#ffe875',
-    contactKnockback: true,
   },
   spiker: {
     id: 'spiker',
@@ -224,7 +209,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['bio'],
     color: '#fb7185',
     secondaryColor: '#fde047',
-    contactKnockback: true,
   },
   mandelbrot: {
     id: 'mandelbrot',
@@ -238,7 +222,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'shielded'],
     color: '#c084fc',
     secondaryColor: '#22f3ff',
-    contactKnockback: true,
   },
   baiter: {
     id: 'baiter',
@@ -252,7 +235,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'shielded'],
     color: '#22f3ff',
     secondaryColor: '#ff2a6d',
-    contactKnockback: true,
   },
   boss_overseer: {
     id: 'boss_overseer',
@@ -266,7 +248,6 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'armored', 'shielded', 'boss'],
     color: '#ff2a6d',
     secondaryColor: '#22f3ff',
-    contactKnockback: false,
   },
   boss_omegatron: {
     id: 'boss_omegatron',
@@ -280,6 +261,5 @@ export const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
     tags: ['robot', 'armored', 'shielded', 'boss'],
     color: '#ff6a1a',
     secondaryColor: '#ffe875',
-    contactKnockback: false,
   },
 };

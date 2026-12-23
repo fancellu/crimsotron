@@ -1,6 +1,6 @@
 # CRIMSOTRON — Weapons & Damage Guide
 
-Complete reference for all **44 weapons** (**4** starters + **40** quest-unlocked), **8 elemental damage types**, and **14 elemental synergy combos**.
+Complete reference for all **44 weapons** (**4** starters + **40** quest-unlocked), **9 damage types**, and **14 elemental synergy combos**.
 
 Generated from live definitions in [`src/sim/data/weapons.ts`](src/sim/data/weapons.ts), [`src/sim/data/damageTypes.ts`](src/sim/data/damageTypes.ts), and [`src/sim/data/quests.ts`](src/sim/data/quests.ts).
 
@@ -10,7 +10,7 @@ Generated from live definitions in [`src/sim/data/weapons.ts`](src/sim/data/weap
 
 - **3 Weapon Slots**: Switch instantly with `1`–`3`, Mouse Wheel, `LB`/`RB`, `D-Pad ◀ ▶`, or `Y`.
 - **Drop & Swap**: Drop the active gun onto the arena with `G`/`Q`/`B` (always keeps a fallback weapon). Swap with nearby crates using `E`/`X`.
-- **Volatile Toss**: With the **Volatile Toss** perk, dropped weapons arm and detonate as elemental grenades matching their damage type.
+- **Volatile Toss**: With the **Volatile Toss** perk, dropped weapons arm and detonate as elemental grenades matching their damage type. The fallback pistol can be thrown too, once every 1.5s.
 - **Accuracy Bloom**: Sustained fire widens weapon spread unless locked by **Sharpshooter** or protected from hit-flinch by **Unstoppable**.
 - **Burst DPS**: Calculated as `round(damage × pellets × fireRate)` before armor/tag multipliers, reload downtime, perks, or DoT/synergy damage.
 
@@ -34,7 +34,7 @@ Generated from live definitions in [`src/sim/data/weapons.ts`](src/sim/data/weap
 
 ## 14 Elemental Synergy Combos
 
-All synergy reactions respect a `1.8s` per-enemy cooldown and scale strongly with **Elemental Catalyst** (`+30%` damage & radius).
+All synergy reactions respect a `1.8s` per-enemy cooldown and scale strongly with **Elemental Catalyst** (`+35%` damage, `+30%` radius).
 
 | Synergy | Elements | Effect |
 | :--- | :--- | :--- |
@@ -145,6 +145,15 @@ All synergy reactions respect a `1.8s` per-enemy cooldown and scale strongly wit
 | **Concussion Cannon** | `concussion_cannon` | T4 | 122 | 0.95 | 116 | 5 / 1.9s | 0 | Quest 3.4 (*Close Quarters*) | Heavy shockwave shell blasting a 138px wave with massive knockback. |
 | **Siege Mortar** | `siege_mortar` | T4 | 165 | 0.72 | 119 | 4 / 2.15s | 0 | Quest 2.9 (*Contagion*) | High-arc artillery shell flying over crowds to slam a 132px crater. |
 | **Cluster Mortar** | `cluster_mortar` | T5 | 140 | 0.62 | 87 | 3 / 2.35s | 0 | Quest 3.6 (*Grenadier*) | Heavy mortar bursting into 5 scattering bomblets across the arena. |
+
+---
+
+## Power-Up Combos
+
+These two timed pickups can run at the same time:
+
+- **Fire Bullets**: shots deal fire damage and ignite, including Helios Rail beams and Arc Tesla chains, so they can set off the fire combos. EMP Disruptor and EMP Grenade keep their full blast and stun, and add a fire hit worth **50%** of it. Other special effects, such as acid puddles and Stormcaster zaps, keep their own damage type.
+- **3-Way Shot**: every gun gets two extra side shots at **78%** damage. Helios Rail fires three beams. Arc Tesla throws three chains that spread to enemies not hit yet, or all strike a lone target. Multi-Plasma widens to a **7-bolt fan**.
 
 ---
 

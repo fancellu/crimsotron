@@ -158,6 +158,11 @@ export function summarizeProfile(profileName: string, results: RunResult[]): Pro
   };
 }
 
+/** The balance suites' seed list: run `i` always plays the same game. */
+export function balanceSeed(i: number): number {
+  return 1001 + i * 7919;
+}
+
 export function runBalanceSuite(seedsPerProfile = 8): {
   summaries: Record<string, ProfileSummary>;
   results: RunResult[];
@@ -171,8 +176,7 @@ export function runBalanceSuite(seedsPerProfile = 8): {
   for (const [name, profile] of Object.entries(BOT_PROFILES)) {
     const profileResults: RunResult[] = [];
     for (let i = 0; i < seedsPerProfile; i++) {
-      const seed = 1001 + i * 7919;
-      const res = runBotGame(profile, seed);
+      const res = runBotGame(profile, balanceSeed(i));
       profileResults.push(res);
       allResults.push(res);
       for (const dt of ALL_DAMAGE_TYPES) {

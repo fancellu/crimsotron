@@ -63,11 +63,8 @@ export class InputManager {
   public mouseNormX = 0.5;
   public mouseNormY = 0.5;
   public mouseDownLeft = false;
-  public mouseDownRight = false;
   public gamepadAutoFire = true;
   public activeDevice: InputDevice = 'kbm';
-  public usingGamepad = false;
-  public usingTouch = false;
 
   private lastMouseClientX = -999;
   private lastMouseClientY = -999;
@@ -164,14 +161,6 @@ export class InputManager {
     this.pendingWeaponSlot = slot;
   }
 
-  public queuePerkChoice(idx: number): void {
-    this.pendingPerkChoice = idx;
-  }
-
-  public queueOpenPerk(): void {
-    this.pendingOpenPerk = true;
-  }
-
   public clearMenuQueues(): void {
     this.pendingMenuNavX = 0;
     this.pendingMenuNavY = 0;
@@ -207,8 +196,6 @@ export class InputManager {
 
   private setActiveDevice(dev: InputDevice): void {
     this.activeDevice = dev;
-    this.usingGamepad = dev === 'gamepad';
-    if (dev === 'touch') this.usingTouch = true;
   }
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -218,7 +205,6 @@ export class InputManager {
   private handleBlur = (): void => {
     this.keys.clear();
     this.mouseDownLeft = false;
-    this.mouseDownRight = false;
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -232,8 +218,12 @@ export class InputManager {
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
       code === 'Space' ||
-      code === 'Tab'
+      code === 'Tab' ||
+      code === 'Enter' ||
+      code === 'NumpadEnter'
     ) {
+      // MenuNavigator clicks the highlighted item itself. Without this, Enter would also trigger the
+      // browser's own click on whichever button was last clicked with the mouse.
       e.preventDefault();
     }
 
@@ -323,16 +313,12 @@ export class InputManager {
     this.setActiveDevice('kbm');
     if (e.target !== this.canvas) return;
     if (e.button === 0) this.mouseDownLeft = true;
-    if (e.button === 2) {
-      this.mouseDownRight = true;
-      this.pendingDash = true;
-    }
+    if (e.button === 2) this.pendingDash = true;
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     if (e.button === 0) this.mouseDownLeft = false;
-    if (e.button === 2) this.mouseDownRight = false;
   };
 
   private handleWheel = (e: WheelEvent): void => {
@@ -462,6 +448,9 @@ export class InputManager {
 
   public sample(dt: number, screenToWorld: (nx: number, ny: number) => { x: number; y: number }): InputFrame {
     const out = emptyInput();
+    // No aim until a stick or the mouse gives one: the sim keeps the last angle for a zero vector
+    out.aimX = 0;
+    out.aimY = 0;
     if (this.postMenuGrace > 0) {
       this.postMenuGrace = Math.max(0, this.postMenuGrace - dt);
     }
@@ -581,8 +570,8 @@ export class InputManager {
       this.touchState.pickupInteract = false;
     }
 
-    // Mouse world aim when not driven by gamepad stick / touch stick
-    if (!this.usingGamepad && !this.touchState.aimActive) {
+    // Mouse world aim, only while the mouse & keyboard are actually in use
+    if (this.activeDevice === 'kbm') {
       const worldAim = screenToWorld(this.mouseNormX, this.mouseNormY);
       out.aimWorldX = worldAim.x;
       out.aimWorldY = worldAim.y;
