@@ -790,6 +790,29 @@ body {
   color: var(--rcol, var(--cyan));
 }
 
+.quest-kept {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--pink);
+}
+
+.keep-grid {
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.arcade-btn.small.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+}
+
+#quest-screen .arcade-btn.small {
+  width: auto;
+}
+
 .quest-unlock-banner {
   font-size: 12px;
   font-weight: 900;

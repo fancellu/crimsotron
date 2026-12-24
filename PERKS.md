@@ -13,6 +13,14 @@ Generated from live definitions in [`src/sim/data/perks.ts`](src/sim/data/perks.
 - **XP Curve**: `round(220 + 140 × level^1.65)` XP per level.
 - **Choice Count**: Shows **4** choices by default, **5** with **Perk Expert**, and **6** with **Perk Master** (selectable with `1`–`6`, arrows/D-pad + `Enter`/`A`, or mouse/touch).
 
+### Keeping Perks in Quest Mode
+
+- **One perk per quest, for good**: clear a quest and keep one of the perks you picked in it. If you didn't pick any, you choose from 4 random unlocked perks. Your other picks reset.
+- **Replays never add more**: each quest gives its perk once, and a quest only starts with the perks kept in the quests *before* it. Quest 2.1 always starts with 10 at most.
+- **Can't be kept**: one-shot perks (such as Instant Winner and Bandage), perks that need another perk you haven't kept yet, and My Favourite Weapon, which would leave you stuck with the starting pistol.
+- **Decide later**: a skipped choice comes back before the next quest that needs it.
+- **Sandbox Unlock**: jump ahead and you get one banked pick for each quest you skipped.
+
 ---
 
 ## Prerequisite Chains & Exclusion Rules

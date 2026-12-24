@@ -23,11 +23,13 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
       scoresEl: 'scores-screen',
       questEl: 'quest-screen',
       unlocksEl: 'unlocks-screen',
+      keepEl: 'keep-screen',
+      resetEl: 'reset-screen',
     };
     const overlayFor = (screen: ScreenState): unknown =>
       HudController.prototype.getActiveOverlayElement.call(hud as unknown as HudController, screen);
     const dialogs: ScreenState[] = [
-      'title', 'perk', 'paused', 'victory', 'game_over', 'scores', 'quests', 'unlocks',
+      'title', 'perk', 'paused', 'victory', 'game_over', 'scores', 'quests', 'unlocks', 'keep', 'reset',
     ];
 
     expect([...new Set(dialogs.map(overlayFor))].sort()).toEqual([...overlayIds].sort());
@@ -123,6 +125,14 @@ describe('Dialog Accessibility Invariant (Controller & Keyboard)', () => {
 
     // Subsequent deflections work normally until locked again
     expect(gate.update(0.9, 0, 0, 0)).toBe(true);
+  });
+
+  it('asks twice before resetting, and never confirms both from the same position', () => {
+    const html = readFileSync(resolve('index.html'), 'utf-8');
+    const order = (step: number) =>
+      [...html.matchAll(/id="btn-reset-(yes|no)-(\d)"/g)].filter((m) => m[2] === String(step)).map((m) => m[1]);
+    expect(order(1)).toEqual(['no', 'yes']);
+    expect(order(2)).toEqual(['yes', 'no']);
   });
 
   it('offers the Cyber-Llama hero toggle in both the Title and Pause dialogs', () => {

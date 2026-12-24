@@ -13,7 +13,10 @@ import type { GameSim } from '../sim/GameSim';
 import type { CrtMode } from '../render/WebGLRenderer';
 import { formatTime, type HighScoreStore, type ScoreMode } from './HighScores';
 import type { RunResult } from '../game/GameSession';
-import type { ProgressionStore, QuestClearResult } from './ProgressionStore';
+import type { KeepChoice, ProgressionStore, QuestClearResult } from './ProgressionStore';
+
+/** How long a new 'keep' screen ignores picks. */
+const KEEP_LOCK_MS = 600;
 
 export type ScreenState =
   | 'title'
@@ -24,7 +27,9 @@ export type ScreenState =
   | 'game_over'
   | 'scores'
   | 'quests'
-  | 'unlocks';
+  | 'unlocks'
+  | 'keep'
+  | 'reset';
 
 export interface HudCallbacks {
   onStartGame(mode: GameMode): void;
@@ -34,6 +39,12 @@ export interface HudCallbacks {
   onStartQuest(questId: string): void;
   onNextQuest(): void;
   onToggleSandbox(): void;
+  onKeepPerk(perkId: PerkId): void;
+  onKeepLater(): void;
+  onOpenReset(): void;
+  onCloseReset(): void;
+  onConfirmReset(): void;
+  onOpenRepo(): void;
   onOpenUnlocks(): void;
   onCloseUnlocks(): void;
   onOpenScores(): void;
@@ -71,6 +82,11 @@ export class HudController {
   private readonly questSandboxBtn: HTMLButtonElement;
   private readonly unlocksEl: HTMLElement;
   private readonly unlocksGridEl: HTMLElement;
+  private readonly keepEl: HTMLElement;
+  private readonly keepGridEl: HTMLElement;
+  private readonly keepTitleEl: HTMLElement;
+  private readonly resetEl: HTMLElement;
+  private lastKeepChoice: KeepChoice | null = null;
   private readonly unlocksSummaryEl: HTMLElement;
   private readonly pauseUnlocksEl: HTMLElement;
   private readonly questUnlockBannerEl: HTMLElement;
@@ -199,6 +215,10 @@ export class HudController {
     this.questSandboxBtn = document.getElementById('btn-quest-sandbox') as HTMLButtonElement;
     this.unlocksEl = document.getElementById('unlocks-screen')!;
     this.unlocksGridEl = document.getElementById('unlocks-grid')!;
+    this.keepEl = document.getElementById('keep-screen')!;
+    this.keepGridEl = document.getElementById('keep-grid')!;
+    this.keepTitleEl = document.getElementById('keep-title')!;
+    this.resetEl = document.getElementById('reset-screen')!;
     this.unlocksSummaryEl = document.getElementById('unlocks-summary')!;
     this.pauseUnlocksEl = document.getElementById('pause-unlocks')!;
     this.questUnlockBannerEl = document.getElementById('quest-unlock-banner')!;
@@ -358,6 +378,13 @@ export class HudController {
     });
     this.questSandboxBtn.addEventListener('click', () => this.cb.onToggleSandbox());
     this.nextQuestBtn.addEventListener('click', () => this.cb.onNextQuest());
+    document.getElementById('btn-keep-later')?.addEventListener('click', () => this.cb.onKeepLater());
+    document.getElementById('btn-github')?.addEventListener('click', () => this.cb.onOpenRepo());
+    document.getElementById('btn-quest-reset')?.addEventListener('click', () => this.cb.onOpenReset());
+    document.getElementById('btn-reset-no-1')?.addEventListener('click', () => this.cb.onCloseReset());
+    document.getElementById('btn-reset-yes-1')?.addEventListener('click', () => this.showResetStep(2));
+    document.getElementById('btn-reset-no-2')?.addEventListener('click', () => this.cb.onCloseReset());
+    document.getElementById('btn-reset-yes-2')?.addEventListener('click', () => this.cb.onConfirmReset());
     this.questSelectBtn.addEventListener('click', () => this.cb.onOpenQuests());
     this.perkReadyBtn.addEventListener('click', () => this.cb.onOpenPerkMenu());
     this.perkLaterBtn.addEventListener('click', () => this.cb.onClosePerkMenu());
@@ -427,6 +454,25 @@ export class HudController {
     this.botAssisted = result.botAssisted;
   }
 
+  public showResetStep(step: 1 | 2): void {
+    document.getElementById('reset-step-1')?.classList.toggle('hidden', step !== 1);
+    document.getElementById('reset-step-2')?.classList.toggle('hidden', step !== 2);
+    this.menuVersion++;
+  }
+
+  /** Draws the 'keep' screen once for each new choice. */
+  public renderKeepChoice(choice: KeepChoice | null): void {
+    if (choice === this.lastKeepChoice) return;
+    this.lastKeepChoice = choice;
+    if (!choice) return;
+    this.keepTitleEl.textContent = `QUEST ${choice.questId}: KEEP ONE PERK`;
+    const shownAt = performance.now();
+    this.renderPerkCards(this.keepGridEl, choice.options, 'kbm', (idx) => {
+      // A quest can end mid-click, and this choice is permanent
+      if (performance.now() - shownAt >= KEEP_LOCK_MS) this.cb.onKeepPerk(choice.options[idx]!);
+    });
+  }
+
   public setQuestTier(tier: 1 | 2 | 3): void {
     this.questTier = tier;
     this.renderQuests();
@@ -450,6 +496,9 @@ export class HudController {
       .map((q) => {
         const unlocked = store.isQuestUnlocked(q.id);
         const best = store.getBestTime(q.id);
+        const cleared = store.isQuestCleared(q.id);
+        const kept = store.getKeptPerk(q.id);
+        const keptHtml = kept ? `<div class="quest-kept">♥ KEPT: ${PERK_DEFS[kept].name}</div>` : '';
         const rewardName = q.unlockWeapon
           ? WEAPON_DEFS[q.unlockWeapon].shortName
           : q.unlockPerk
@@ -465,19 +514,20 @@ export class HudController {
         if (q.unlockBonusWeapon) bonusParts.push(WEAPON_DEFS[q.unlockBonusWeapon].shortName);
         if (q.unlockBonusPerk) bonusParts.push(PERK_DEFS[q.unlockBonusPerk].name);
         const bonusLabel = bonusParts.length > 0 ? ` + ${bonusParts.join(' + ')}` : '';
-        const statusHtml = best !== null
-          ? `<span class="quest-time">✓ ${formatTime(best)}</span>`
+        const statusHtml = cleared
+          ? `<span class="quest-time">✓ ${best !== null ? formatTime(best) : 'CLEARED'}</span>`
           : unlocked
             ? `<span class="quest-num">READY</span>`
             : `<span class="quest-lock">LOCKED</span>`;
         return `
-          <button type="button" id="quest-card-${q.major}-${q.minor}" class="quest-card ${best !== null ? 'cleared' : ''} ${unlocked ? '' : 'locked'}" data-quest-id="${q.id}" style="--rcol:${rewardColor}" ${unlocked ? '' : 'disabled'}>
+          <button type="button" id="quest-card-${q.major}-${q.minor}" class="quest-card ${cleared ? 'cleared' : ''} ${unlocked ? '' : 'locked'}" data-quest-id="${q.id}" style="--rcol:${rewardColor}" ${unlocked ? '' : 'disabled'}>
             <div class="quest-card-top">
               <span class="quest-num">${q.id}</span>
               ${statusHtml}
             </div>
             <div class="quest-name">${q.title}</div>
             <div class="quest-reward">${rewardLabel}${bonusLabel}</div>
+            ${keptHtml}
           </button>
         `;
       })
@@ -602,6 +652,10 @@ export class HudController {
         return this.questEl;
       case 'unlocks':
         return this.unlocksEl;
+      case 'keep':
+        return this.keepEl;
+      case 'reset':
+        return this.resetEl;
       case 'victory':
       case 'game_over':
         return this.endEl;
@@ -628,13 +682,20 @@ export class HudController {
       this.titleEl.classList.toggle('hidden', screen !== 'title');
       this.hudEl.classList.toggle(
         'hidden',
-        screen === 'title' || screen === 'scores' || screen === 'quests' || screen === 'unlocks'
+        screen === 'title' ||
+          screen === 'scores' ||
+          screen === 'quests' ||
+          screen === 'unlocks' ||
+          screen === 'keep' ||
+          screen === 'reset'
       );
       this.perkEl.classList.toggle('hidden', screen !== 'perk');
       this.pauseEl.classList.toggle('hidden', screen !== 'paused');
       this.scoresEl.classList.toggle('hidden', screen !== 'scores');
       this.questEl.classList.toggle('hidden', screen !== 'quests');
       this.unlocksEl.classList.toggle('hidden', screen !== 'unlocks');
+      this.keepEl.classList.toggle('hidden', screen !== 'keep');
+      this.resetEl.classList.toggle('hidden', screen !== 'reset');
       this.endEl.classList.toggle('hidden', screen !== 'victory' && screen !== 'game_over');
       this.botBadge.classList.toggle('hidden', !botDemoActive);
       this.menuVersion++;
@@ -872,7 +933,7 @@ export class HudController {
       const sig = `${p.perkChoices.join(',')}|${activeDevice}`;
       if (sig !== this.lastPerkSignature) {
         this.lastPerkSignature = sig;
-        this.renderPerkCards(p.perkChoices, activeDevice);
+        this.renderPerkCards(this.perkGrid, p.perkChoices, activeDevice, (idx) => this.cb.onSelectPerk(idx));
       }
     } else {
       this.lastPerkSignature = '';
@@ -1131,8 +1192,13 @@ export class HudController {
     }
   }
 
-  private renderPerkCards(choices: PerkId[], activeDevice: InputDevice): void {
-    this.perkGrid.innerHTML = choices
+  private renderPerkCards(
+    grid: HTMLElement,
+    choices: readonly PerkId[],
+    activeDevice: InputDevice,
+    onPick: (idx: number) => void
+  ): void {
+    grid.innerHTML = choices
       .map((id, idx) => {
         const def = PERK_DEFS[id];
         const keyBadge = activeDevice === 'gamepad' ? 'D-PAD + [A]' : `[${idx + 1}]`;
@@ -1148,8 +1214,8 @@ export class HudController {
         `;
       })
       .join('');
-    this.perkGrid.querySelectorAll<HTMLButtonElement>('[data-perk-idx]').forEach((btn) => {
-      btn.addEventListener('click', () => this.cb.onSelectPerk(Number(btn.dataset.perkIdx)));
+    grid.querySelectorAll<HTMLButtonElement>('[data-perk-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => onPick(Number(btn.dataset.perkIdx)));
     });
     this.menuVersion++;
   }

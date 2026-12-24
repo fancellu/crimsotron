@@ -5,7 +5,7 @@ import { InputManager } from './input/InputManager';
 import { TouchOverlay } from './input/TouchOverlay';
 import { WebGLRenderer } from './render/WebGLRenderer';
 import { PERK_DEFS } from './sim/data/perks';
-import { getNextQuest, getQuestById } from './sim/data/quests';
+import { QUESTS, getNextQuest, getQuestById } from './sim/data/quests';
 import { WEAPON_DEFS } from './sim/data/weapons';
 import type { GameSim } from './sim/GameSim';
 import {
@@ -51,6 +51,7 @@ const music = new MusicSequencer(audio);
 
 let lastActiveOverlayId: string | null = null;
 
+const REPO_URL = 'https://github.com/fancellu/crimsotron';
 const params = new URLSearchParams(window.location.search);
 const paramHoldPerk = params.get('holdPerk') === '1';
 
@@ -185,7 +186,10 @@ function dispatchSimEvents(events: readonly SimEvent[]): void {
 }
 
 function startNewRun(mode: GameMode, withBot: boolean, startLevel = 1, questId?: string): void {
-  session.startRun({ mode, withBot, startLevel, questId });
+  if (!session.startRun({ mode, withBot, startLevel, questId })) {
+    input.clearMenuQueues();
+    return; // The 'keep' screen restarts this once the owed perks are chosen
+  }
   const { sim } = session;
   if (withBot && mode !== 'quest') {
     equipDemoLoadout(sim, startLevel);
@@ -235,6 +239,12 @@ const input = new InputManager(renderer.canvas, {
       input.clearMenuQueues();
     } else if (session.screen === 'unlocks') {
       session.screen = previousScreenBeforeUnlocks;
+      input.clearMenuQueues();
+    } else if (session.screen === 'keep') {
+      session.closeKeepScreen();
+      input.clearMenuQueues();
+    } else if (session.screen === 'reset') {
+      session.screen = 'quests';
       input.clearMenuQueues();
     }
   },
@@ -289,6 +299,29 @@ const hud = new HudController({
       hud.setQuestTier(3);
       session.screen = 'quests';
     }
+  },
+  onKeepPerk: (perkId) => {
+    const next = session.chooseKeptPerk(perkId);
+    if (next) startNewRun(next.mode, next.withBot, next.startLevel, next.questId);
+    hud.renderQuests();
+  },
+  onKeepLater: () => session.closeKeepScreen(),
+  onOpenReset: () => {
+    hud.showResetStep(1);
+    session.screen = 'reset';
+  },
+  onCloseReset: () => {
+    session.screen = 'quests';
+  },
+  onConfirmReset: () => {
+    progression.reset();
+    session.questId = QUESTS[0]!.id;
+    hud.setQuestTier(1);
+    hud.renderUnlocks();
+    session.screen = 'quests';
+  },
+  onOpenRepo: () => {
+    window.open(REPO_URL, '_blank', 'noopener');
   },
   onToggleSandbox: () => {
     progression.setSandboxUnlockAll(!progression.isSandboxUnlockAll());
@@ -413,6 +446,10 @@ const menuNav = new MenuNavigator({
       session.screen = 'title';
     } else if (session.screen === 'unlocks') {
       session.screen = previousScreenBeforeUnlocks;
+    } else if (session.screen === 'keep') {
+      session.closeKeepScreen();
+    } else if (session.screen === 'reset') {
+      session.screen = 'quests';
     }
   },
   onActivate: () => {
@@ -472,6 +509,7 @@ function frame(now: number): void {
     input.activeDevice,
     session.renderAlpha
   );
+  hud.renderKeepChoice(session.keepChoice);
   hud.update(
     session.sim,
     session.screen,

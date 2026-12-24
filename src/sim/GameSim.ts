@@ -180,6 +180,8 @@ export class GameSim {
     openPerkMenu: false,
   };
   private queryStampCounter = 0;
+  /** Unspent `bonusPicks`; these don't count towards the quest time bonus. */
+  private bonusPicksLeft = 0;
 
   constructor(config: GameSimConfig) {
     this.rng = createRng(config.seed);
@@ -215,6 +217,14 @@ export class GameSim {
       const startGun = this.makeWeaponSlot(this.questDef.startWeapon);
       this.player.slots = [startGun, null, null];
       this.player.activeSlot = 0;
+    }
+    if (!this.perksDisabled) {
+      for (const id of config.startPerks ?? []) {
+        this.player.perks[id] = (this.player.perks[id] ?? 0) + 1;
+        this.applyLastingPerkEffects(id);
+      }
+      this.bonusPicksLeft = config.bonusPicks ?? 0;
+      this.player.pendingPerks = this.bonusPicksLeft;
     }
     this.telemetry = this.createTelemetry(config.seed);
     if (this.questDef) {
@@ -733,7 +743,8 @@ export class GameSim {
     }
 
     if (this.mode === 'quest') {
-      const timeBonus = this.player.pendingPerks * 1.0 + this.player.rescueCount * 0.5;
+      const unspentPicks = Math.max(0, this.player.pendingPerks - this.bonusPicksLeft);
+      const timeBonus = unspentPicks * 1.0 + this.player.rescueCount * 0.5;
       const finalTime = Math.max(0.5, this.levelTime - timeBonus);
       this.telemetry.questTimeBonus = timeBonus;
       this.telemetry.questFinalTime = finalTime;
@@ -5309,15 +5320,9 @@ export class GameSim {
     this.grantRawXp(amount * mult);
   }
 
-  public applyPerkChoice(choiceIndex: number): boolean {
+  /** Changes a perk makes to the player's stats and guns once, at the moment it is gained. */
+  private applyLastingPerkEffects(perkId: PerkId): void {
     const p = this.player;
-    const perkId = p.perkChoices[choiceIndex];
-    if (!perkId) return false;
-
-    p.perks[perkId] = (p.perks[perkId] ?? 0) + 1;
-    this.telemetry.perksPicked[perkId] = (this.telemetry.perksPicked[perkId] ?? 0) + 1;
-
-    // Immediate perk effects
     if (perkId === 'thick_skinned') {
       p.maxHp += 20;
       p.hp = Math.min(p.maxHp, p.hp + 20);
@@ -5335,7 +5340,20 @@ export class GameSim {
         if (!s) continue;
         s.reloadDuration = this.computeReloadTime(WEAPON_DEFS[s.weaponId].reloadTime);
       }
-    } else if (perkId === 'instant_winner') {
+    }
+  }
+
+  public applyPerkChoice(choiceIndex: number): boolean {
+    const p = this.player;
+    const perkId = p.perkChoices[choiceIndex];
+    if (!perkId) return false;
+
+    p.perks[perkId] = (p.perks[perkId] ?? 0) + 1;
+    this.telemetry.perksPicked[perkId] = (this.telemetry.perksPicked[perkId] ?? 0) + 1;
+
+    // Immediate perk effects
+    this.applyLastingPerkEffects(perkId);
+    if (perkId === 'instant_winner') {
       p.score += 1250;
       this.grantXp(2500);
       this.emit({ type: 'pickup', x: p.x, y: p.y, kind: 'powerup', label: '+1250 SCORE · +2500 XP!', color: '#ffe875' });
@@ -5431,6 +5449,7 @@ export class GameSim {
     }
 
     p.pendingPerks = Math.max(0, p.pendingPerks - 1);
+    this.bonusPicksLeft = Math.max(0, this.bonusPicksLeft - 1);
     p.perkChoices = [];
     this.emit({ type: 'perk_pick', perkId });
 

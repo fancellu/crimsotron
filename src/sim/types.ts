@@ -547,6 +547,10 @@ export interface GameSimConfig {
   questId?: string;
   unlockedWeapons?: ReadonlySet<WeaponId>;
   unlockedPerks?: ReadonlySet<PerkId>;
+  /** Perks the player already owns when the run starts (Quest Mode builds). */
+  startPerks?: readonly PerkId[];
+  /** Perk picks banked at the start, standing in for quests that were skipped. */
+  bonusPicks?: number;
 }
 
 export interface SpawnEntry {

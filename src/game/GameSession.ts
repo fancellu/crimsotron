@@ -1,9 +1,9 @@
 import { BOT_PROFILES, BalanceBot } from '../sim/bot/BalanceBot';
 import { GameSim } from '../sim/GameSim';
-import { FIXED_DT, type GameMode, type InputFrame, type SimEvent } from '../sim/types';
+import { FIXED_DT, type GameMode, type InputFrame, type PerkId, type SimEvent } from '../sim/types';
 import type { HighScoreStore } from '../ui/HighScores';
 import type { ScreenState } from '../ui/HudController';
-import type { ProgressionStore, QuestClearResult } from '../ui/ProgressionStore';
+import type { KeepChoice, ProgressionStore, QuestClearResult } from '../ui/ProgressionStore';
 
 export interface RunResult {
   /** The bot played part of this run, so nothing was recorded. */
@@ -20,7 +20,17 @@ export interface GameSessionDeps {
   resetVisuals(themeIndex: number): void;
   showRunResult(result: RunResult): void;
   highScores: Pick<HighScoreStore, 'record'>;
-  progression: Pick<ProgressionStore, 'recordQuestClear' | 'getUnlockedWeapons' | 'getUnlockedPerks'>;
+  progression: Pick<
+    ProgressionStore,
+    | 'recordQuestClear'
+    | 'getUnlockedWeapons'
+    | 'getUnlockedPerks'
+    | 'getStartPerks'
+    | 'getMissingPerkCount'
+    | 'getKeepChoice'
+    | 'getOwedKeepChoice'
+    | 'keepPerk'
+  >;
 }
 
 export interface RunOptions {
@@ -47,9 +57,14 @@ export class GameSession {
   public mode: GameMode = 'campaign';
   public questId = '1.1';
   public sim: GameSim;
+  /** The perk choice shown on the 'keep' screen. */
+  public keepChoice: KeepChoice | null = null;
 
   private demoBot: BalanceBot;
   private accumulator = 0;
+  private screenBeforeKeep: ScreenState = 'title';
+  /** The quest run waiting for owed perk choices to be made. */
+  private runAfterKeep: RunOptions | null = null;
 
   constructor(
     private readonly deps: GameSessionDeps,
@@ -94,9 +109,20 @@ export class GameSession {
     this.accumulator = Math.min(this.accumulator, FIXED_DT);
   }
 
-  public startRun({ mode, withBot, startLevel = 1, questId }: RunOptions): void {
+  /** Returns false if perks owed from earlier quests must be chosen first (on the 'keep' screen). */
+  public startRun(options: RunOptions): boolean {
+    const { mode, withBot, startLevel = 1, questId = this.questId } = options;
+    const { progression } = this.deps;
+    const usesBuild = mode === 'quest' && !withBot;
+    const owed = usesBuild ? progression.getOwedKeepChoice(questId) : null;
+    if (owed) {
+      this.runAfterKeep = options;
+      this.openKeepScreen(owed);
+      return false;
+    }
+
     this.mode = mode;
-    if (mode === 'quest' && questId) this.questId = questId;
+    if (mode === 'quest') this.questId = questId;
     this.botDemoActive = withBot;
     this.botAssisted = withBot;
     this.paused = false;
@@ -106,13 +132,39 @@ export class GameSession {
         mode,
         startLevel,
         questId: mode === 'quest' ? this.questId : undefined,
-        unlockedWeapons: withBot ? undefined : this.deps.progression.getUnlockedWeapons(),
-        unlockedPerks: withBot ? undefined : this.deps.progression.getUnlockedPerks(),
+        unlockedWeapons: withBot ? undefined : progression.getUnlockedWeapons(),
+        unlockedPerks: withBot ? undefined : progression.getUnlockedPerks(),
+        startPerks: usesBuild ? progression.getStartPerks(this.questId) : undefined,
+        bonusPicks: usesBuild ? progression.getMissingPerkCount(this.questId) : undefined,
       })
     );
     this.screen = 'playing';
     this.deps.setMusicPlaying(true);
     this.deps.showRunResult({ botAssisted: withBot, isNewBest: false, questResult: null });
+    return true;
+  }
+
+  /** Keeps the chosen perk. Returns the run to start now, if one was waiting for this choice. */
+  public chooseKeptPerk(perkId: PerkId): RunOptions | null {
+    if (this.screen !== 'keep' || !this.keepChoice?.options.includes(perkId)) return null;
+    this.deps.progression.keepPerk(this.keepChoice.questId, perkId);
+    const next = this.runAfterKeep;
+    this.closeKeepScreen();
+    return next;
+  }
+
+  /** Leaves the choice for later. It is asked again before the next quest that needs it. */
+  public closeKeepScreen(): void {
+    if (this.screen !== 'keep') return;
+    this.screen = this.screenBeforeKeep;
+    this.keepChoice = null;
+    this.runAfterKeep = null;
+  }
+
+  private openKeepScreen(choice: KeepChoice): void {
+    if (this.screen !== 'keep') this.screenBeforeKeep = this.screen;
+    this.keepChoice = choice;
+    this.screen = 'keep';
   }
 
   public returnToTitle(): void {
@@ -169,6 +221,11 @@ export class GameSession {
       this.screen = sim.phase;
       this.deps.setMusicPlaying(false);
       this.deps.showRunResult(this.recordRun(sim.phase === 'victory'));
+      if (sim.phase === 'victory' && sim.mode === 'quest' && !this.botAssisted) {
+        const picked = Object.keys(sim.telemetry.perksPicked) as PerkId[];
+        const choice = this.deps.progression.getKeepChoice(this.questId, picked);
+        if (choice) this.openKeepScreen(choice);
+      }
     } else if (this.screen === 'perk' && sim.phase === 'playing') {
       this.screen = 'playing';
       this.deps.setMusicPlaying(true);

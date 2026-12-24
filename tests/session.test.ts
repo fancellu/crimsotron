@@ -55,6 +55,8 @@ describe('GameSession', () => {
 
     for (let i = 0; i < 5; i++) session.advance(FIXED_DT * steps + 1e-6);
 
+    expect(session.screen).toBe('keep');
+    session.closeKeepScreen();
     expect(session.screen).toBe('victory');
     expect(results).toHaveLength(1);
     expect(results[0]!.isNewBest).toBe(true);

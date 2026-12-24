@@ -1,6 +1,9 @@
 import { GameSim } from '../GameSim';
+import { getKeepOptions } from '../data/keptPerks';
+import { PERK_DEFS } from '../data/perks';
 import { QUESTS, STARTER_PERKS, STARTER_WEAPONS, type QuestDef } from '../data/quests';
 import { FIXED_DT, type DamageSource, type PerkId, type WeaponId } from '../types';
+import { createRng } from '../rng';
 import { BOT_PROFILES, BalanceBot, type BotProfile } from './BalanceBot';
 import { checkInvariants } from './Invariants';
 
@@ -46,6 +49,26 @@ export interface QuestProfileSummary {
   firstInvariantError: string | null;
 }
 
+/** Plays the choosing half of Quest Mode: one kept perk for each quest before `quest`. */
+function buildKeptPerks(profile: BotProfile, quest: QuestDef, seed: number): PerkId[] {
+  if (profile.perksDisabled) return [];
+  const rng = createRng(seed ^ 0x51ed270b);
+  const unlocked = new Set<PerkId>(STARTER_PERKS);
+  const kept: PerkId[] = [];
+  for (const q of QUESTS.slice(0, quest.index)) {
+    if (q.unlockPerk) unlocked.add(q.unlockPerk);
+    if (q.unlockBonusPerk) unlocked.add(q.unlockBonusPerk);
+    const options = getKeepOptions([], unlocked, kept, kept, rng);
+    if (options.length === 0) continue;
+    kept.push(
+      profile.smartPerks
+        ? options.reduce((a, b) => (PERK_DEFS[b].botPriority > PERK_DEFS[a].botPriority ? b : a))
+        : rng.pick(options)
+    );
+  }
+  return kept;
+}
+
 function runSingleQuest(
   profile: BotProfile,
   quest: QuestDef,
@@ -67,6 +90,7 @@ function runSingleQuest(
     questId: quest.id,
     unlockedWeapons: new Set(unlockedWeapons),
     unlockedPerks: new Set(unlockedPerks),
+    startPerks: buildKeptPerks(profile, quest, seed),
     perksDisabled: profile.perksDisabled,
     pistolOnly: profile.pistolOnly,
   });

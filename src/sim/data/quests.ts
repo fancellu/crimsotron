@@ -743,10 +743,33 @@ const RAW_QUESTS: ReadonlyArray<Omit<QuestDef, 'index' | 'major' | 'minor'>> = [
   },
 ];
 
+/**
+ * You keep one perk per quest, so quests must outgrow a growing build. The hand-written waves above are
+ * multiplied by a ramp that starts at 1x in Quest 1.1 and reaches these values in Quest 3.10.
+ */
+export const QUEST_RAMP = { enemies: 6, hp: 5, speed: 1.25 } as const;
+
+const rampTo = (max: number, index: number): number =>
+  1 + (max - 1) * (index / (QUEST_TIERS * QUESTS_PER_TIER - 1));
+
+/** More enemies in the same time. Bosses stay single, and mines aren't multiplied into a wall. */
+function rampGroup(g: LevelWaveGroup, enemies: number): LevelWaveGroup {
+  if (g.enemy === 'electrode' || g.enemy === 'boss_overseer' || g.enemy === 'boss_omegatron') return g;
+  return { ...g, count: Math.round(g.count * enemies), interval: g.interval / enemies };
+}
+
 export const QUESTS: readonly QuestDef[] = RAW_QUESTS.map((q, index) => {
   const major = (Math.floor(index / QUESTS_PER_TIER) + 1) as 1 | 2 | 3;
   const minor = (index % QUESTS_PER_TIER) + 1;
-  return { ...q, index, major, minor };
+  return {
+    ...q,
+    index,
+    major,
+    minor,
+    hpScale: q.hpScale * rampTo(QUEST_RAMP.hp, index),
+    speedScale: q.speedScale * rampTo(QUEST_RAMP.speed, index),
+    groups: q.groups.map((g) => rampGroup(g, rampTo(QUEST_RAMP.enemies, index))),
+  };
 });
 
 export function getQuestById(id: string): QuestDef | undefined {

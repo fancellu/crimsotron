@@ -1,3 +1,4 @@
+import { canKeepPerk, getKeepOptions } from '../sim/data/keptPerks';
 import { ALL_PERK_IDS } from '../sim/data/perks';
 import {
   QUESTS,
@@ -7,10 +8,16 @@ import {
   getQuestById,
 } from '../sim/data/quests';
 import { ALL_WEAPON_IDS } from '../sim/data/weapons';
+import { createRng } from '../sim/rng';
 import type { PerkId, WeaponId } from '../sim/types';
 
 export interface ProgressionData {
-  completedQuests: Record<string, number>;
+  /** Bumped when quests change enough that old best times stop being comparable. */
+  questVersion: number;
+  /** Best time per cleared quest, or null if it was only cleared under an older quest version. */
+  completedQuests: Record<string, number | null>;
+  /** The one perk kept from each cleared quest. Keyed by quest, so replays can never add more. */
+  keptPerks: Record<string, PerkId>;
   unlockedWeapons: WeaponId[];
   unlockedPerks: PerkId[];
   sandboxUnlockAll: boolean;
@@ -25,11 +32,20 @@ export interface QuestClearResult {
   nextQuestId?: string;
 }
 
+/** A cleared quest whose perk is still to be chosen. */
+export interface KeepChoice {
+  questId: string;
+  options: PerkId[];
+}
+
 const STORAGE_KEY = 'crimsotron_progression_v1';
+const QUEST_VERSION = 2;
 
 function emptyData(): ProgressionData {
   return {
+    questVersion: QUEST_VERSION,
     completedQuests: {},
+    keptPerks: {},
     unlockedWeapons: [...STARTER_WEAPONS],
     unlockedPerks: [...STARTER_PERKS],
     sandboxUnlockAll: false,
@@ -60,12 +76,13 @@ export class ProgressionStore {
         if ((ALL_PERK_IDS as readonly string[]).includes(pk)) perkSet.add(pk);
       }
     }
-    const completedQuests: Record<string, number> = {};
+    const timesAreCurrent = raw?.questVersion === QUEST_VERSION;
+    const completedQuests: Record<string, number | null> = {};
     if (raw?.completedQuests && typeof raw.completedQuests === 'object') {
       for (const [k, v] of Object.entries(raw.completedQuests)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-          completedQuests[k] = v;
-          const q = getQuestById(k);
+        const q = getQuestById(k);
+        if (q && (v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0))) {
+          completedQuests[k] = timesAreCurrent ? v : null;
           if (q?.unlockWeapon) weaponSet.add(q.unlockWeapon);
           if (q?.unlockBonusWeapon) weaponSet.add(q.unlockBonusWeapon);
           if (q?.unlockPerk) perkSet.add(q.unlockPerk);
@@ -73,8 +90,20 @@ export class ProgressionStore {
         }
       }
     }
+    // Rebuilt in quest order through the same rules as choosing, so a damaged save can't break them
+    const keptPerks: Record<string, PerkId> = {};
+    const build: PerkId[] = [];
+    for (const { id } of QUESTS) {
+      const perk = raw?.keptPerks?.[id];
+      if (completedQuests[id] === undefined || !perk || !ALL_PERK_IDS.includes(perk)) continue;
+      if (!canKeepPerk(perk, build, build)) continue;
+      keptPerks[id] = perk;
+      build.push(perk);
+    }
     return {
+      questVersion: QUEST_VERSION,
       completedQuests,
+      keptPerks,
       unlockedWeapons: [...weaponSet],
       unlockedPerks: [...perkSet],
       sandboxUnlockAll: Boolean(raw?.sandboxUnlockAll),
@@ -110,6 +139,66 @@ export class ProgressionStore {
     return prev ? this.data.completedQuests[prev.id] !== undefined : false;
   }
 
+  public isQuestCleared(questId: string): boolean {
+    return this.data.completedQuests[questId] !== undefined;
+  }
+
+  public getKeptPerk(questId: string): PerkId | undefined {
+    return this.data.keptPerks[questId];
+  }
+
+  /** The build a quest starts with: the perks kept in the quests before it, and never any later ones. */
+  public getStartPerks(questId: string): PerkId[] {
+    return this.questsBefore(questId).flatMap((q) => this.data.keptPerks[q.id] ?? []);
+  }
+
+  /** How many quests before this one have no kept perk (only possible after using Sandbox Unlock). */
+  public getMissingPerkCount(questId: string): number {
+    return this.questsBefore(questId).length - this.getStartPerks(questId).length;
+  }
+
+  /** The choice still owed for this quest, or null if it isn't cleared or its perk is already kept. */
+  public getKeepChoice(questId: string, picked: readonly PerkId[] = []): KeepChoice | null {
+    const q = getQuestById(questId);
+    if (!q || !this.isQuestCleared(questId) || this.data.keptPerks[questId]) return null;
+    const options = getKeepOptions(
+      picked,
+      this.getUnlockedPerks(),
+      this.getStartPerks(questId),
+      Object.values(this.data.keptPerks),
+      createRng(7001 + q.index * 131) // Fixed seed: reopening the choice must not reroll it
+    );
+    return options.length > 0 ? { questId, options } : null;
+  }
+
+  /** The first choice still owed from a quest before this one. */
+  public getOwedKeepChoice(beforeQuestId: string): KeepChoice | null {
+    for (const q of this.questsBefore(beforeQuestId)) {
+      const choice = this.getKeepChoice(q.id);
+      if (choice) return choice;
+    }
+    return null;
+  }
+
+  /** Keeps one perk for good. Refused if the quest isn't cleared or has already given its perk. */
+  public keepPerk(questId: string, perkId: PerkId): boolean {
+    if (!this.isQuestCleared(questId) || this.data.keptPerks[questId]) return false;
+    if (!canKeepPerk(perkId, this.getStartPerks(questId), Object.values(this.data.keptPerks))) return false;
+    this.data.keptPerks[questId] = perkId;
+    this.save();
+    return true;
+  }
+
+  /** Wipes quest clears, best times, kept perks and unlocks. High scores live elsewhere and stay. */
+  public reset(): void {
+    this.data = emptyData();
+    this.save();
+  }
+
+  private questsBefore(questId: string): typeof QUESTS {
+    return QUESTS.slice(0, getQuestById(questId)?.index ?? 0);
+  }
+
   public getBestTime(questId: string): number | null {
     const val = this.data.completedQuests[questId];
     return typeof val === 'number' ? val : null;
@@ -121,7 +210,7 @@ export class ProgressionStore {
 
     const safeTime = Math.max(0.1, finalTime);
     const prevBest = this.data.completedQuests[questId];
-    const isNewBest = prevBest === undefined || safeTime < prevBest;
+    const isNewBest = prevBest === undefined || prevBest === null || safeTime < prevBest;
     if (isNewBest) {
       this.data.completedQuests[questId] = safeTime;
     }
